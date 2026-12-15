@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/nav_dashboard" android:icon="@drawable/ic_dashboard" android:title="@string/nav_dashboard" />
+    <item android:id="@+id/nav_budgets" android:icon="@drawable/ic_pie" android:title="@string/nav_budgets" />
+    <item android:id="@+id/nav_invest" android:icon="@drawable/ic_trending_up" android:title="@string/nav_invest" />
+    <item android:id="@+id/nav_analytics" android:icon="@drawable/ic_analytics" android:title="@string/nav_analytics" />
+    <item android:id="@+id/nav_transactions" android:icon="@drawable/ic_list" android:title="@string/nav_transactions" />
+</menu>

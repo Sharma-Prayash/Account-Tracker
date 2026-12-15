@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Account Tracker</string>
+    <string name="nav_dashboard">Dashboard</string>
+    <string name="nav_budgets">Budgets</string>
+    <string name="nav_invest">Invest</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_transactions">Transactions</string>
+</resources>
