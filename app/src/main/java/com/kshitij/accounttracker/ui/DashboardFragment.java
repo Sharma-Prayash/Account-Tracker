@@ -179,8 +179,10 @@ public class DashboardFragment extends TabFragment {
         if (!review.isEmpty()) {
             Cards.Card card = Cards.add(content, "Entries to review after the update",
                     review.size() + (review.size() == 1 ? " entry" : " entries"), null);
-            Cards.note(card.body, "Dated after the update day (they now count only from their date), or automatic entries "
-                    + "from the old version that couldn't be classified. Open one and save it to mark it reviewed.");
+            Cards.note(card.body, "Dated after the update day (they now count only from their date), automatic entries "
+                    + "from the old version that couldn't be classified, or investment entries whose order within a day came "
+                    + "from an older before/after answer. Open one and save it to mark it reviewed (for an investment entry "
+                    + "you're asked where it goes among that day's entries).");
             for (int i = 0; i < Math.min(5, review.size()); i++) TxnDisplay.add(card.body, review.get(i), s, true);
         }
 

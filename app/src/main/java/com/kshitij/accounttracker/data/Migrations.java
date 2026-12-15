@@ -17,8 +17,9 @@ import java.util.Set;
  * recurring.revision, valuation.txnId) while the version number stayed 3. Neither layout's schema
  * file was kept, so Room can't generate a 2 → 3 step any more. {@link #MIGRATION_2_3} builds the
  * FIRST layout exactly as that build's automatic migration did. {@link #MIGRATION_3_4} then adds
- * whichever of the three columns are missing. A database in either layout reaches the same
- * schema 4, and values already in those columns are kept.
+ * whichever of the three columns are missing; {@link #MIGRATION_4_5} adds txn.daySeq. A database
+ * in either layout reaches the same
+ * schema, and values already in those columns are kept.
  */
 public final class Migrations {
     private Migrations() {}
@@ -65,11 +66,28 @@ public final class Migrations {
         }
     };
 
+    /** Schema 5 (R17/R18): each investment entry's position within its day. */
+    static final String[][] V5_COLUMNS = {
+            {"txn", "daySeq", "INTEGER NOT NULL DEFAULT 0"},                 // same as the entity default
+    };
+
+    /** Adds txn.daySeq if missing (0 = keep the order the entries were made in). */
+    public static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase db) {
+            addMissing(db, V5_COLUMNS);
+        }
+    };
+
     /** Every hand-written step, for the app and for tests. */
-    public static final Migration[] ALL = {MIGRATION_2_3, MIGRATION_3_4};
+    public static final Migration[] ALL = {MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5};
 
     static void addMissingV4Columns(SupportSQLiteDatabase db) {
-        for (String[] c : V4_COLUMNS) {
+        addMissing(db, V4_COLUMNS);
+    }
+
+    private static void addMissing(SupportSQLiteDatabase db, String[][] cols) {
+        for (String[] c : cols) {
             if (!columns(db, c[0]).contains(c[1])) {
                 db.execSQL("ALTER TABLE `" + c[0] + "` ADD COLUMN `" + c[1] + "` " + c[2]);
             }

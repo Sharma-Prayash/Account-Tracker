@@ -22,13 +22,30 @@ Requirements: Android Studio (JBR 21+), Android SDK platform 37, Gradle 9.8.1 (w
 
 ```
 app/src/main/java/com/kshitij/accounttracker/
-├── domain/     pure Java money logic: Money, Ledger, CycleCalculator, CycleStats,
-│               BudgetProgress, Recurrence, InterestCalculator
-├── data/       Room entities + DAO, SQLCipher database, Snapshot (in-memory view),
+├── domain/     pure Java money logic: Money, AppClock, Ledger, CycleCalculator, CycleStats,
+│               BudgetProgress, Recurrence, InterestCalculator, TxnValidator (every write's rules),
+│               RolloverPlanner (end-of-cycle moves), HoldingValue (investment value timeline)
+├── data/       Room entities + DAO, SQLCipher database, Migrations (hand-written 2→3→4→5),
+│               DataUpgrade (one-time data steps), Snapshot (in-memory view), TxnQuery (paged list),
 │               Repository (all writes), MaintenanceRunner (schedules + rollover),
-│               BackupManager (JSON), CsvExporter, Seeder (default categories)
-├── security/   KeystoreCipher, DbKeyManager, SecurePrefs, PinManager, BackupCrypto, AppLock
+│               BackupManager (JSON, format 4) + AutoBackup, CsvExporter, Seeder
+├── reminder/   generic reminders (AlarmManager), boot re-arm
+├── security/   KeystoreCipher, DbKeyManager, SecurePrefs, PinManager, BackupCrypto, BackupKeyStore, AppLock
 └── ui/         Activities, tab Fragments, Form/Cards builders, chart views (ui/widget)
 ```
 
-Room schema snapshots are exported to `app/schemas/` (needed for future migrations).
+## Tests
+
+```bash
+./gradlew testDebugUnitTest            # JVM: domain rules, upgrades, review regressions
+./gradlew connectedDebugAndroidTest    # on an EMULATOR only: repository, backups, migrations
+```
+
+Nothing has been compiled or run yet; the first build is the first compile.
+
+## Database schema
+
+The database is at **schema 5**. Every upgrade step only adds (see `data/AppDatabase.java` and
+`docs/DESIGN.md` §8). Room exports schema snapshots to `app/schemas/`: `1.json` and `2.json` are
+committed, and the first build generates `5.json`. Commit it. There is no `3.json` or `4.json`:
+2→3, 3→4 and 4→5 are hand-written migrations. Never use a destructive migration fallback.

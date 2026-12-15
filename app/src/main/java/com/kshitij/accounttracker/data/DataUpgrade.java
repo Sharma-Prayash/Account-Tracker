@@ -40,7 +40,12 @@ import java.util.Set;
  * No amount is changed and no row is deleted.
  */
 public final class DataUpgrade {
-    public static final int CURRENT = 3;
+    /**
+     * 3 = the v0.3 row upgrade; 4 = R17 (legacy before/after answers turned into per-day positions).
+     * A database at 3 runs only the newer step, never the row upgrade again.
+     */
+    public static final int CURRENT = 4;
+    static final int ROWS_UPGRADED = 3;
     static final String ROLLOVER_NOTE_PREFIX = "Unspent from cycle";
 
     private DataUpgrade() {}
@@ -69,8 +74,12 @@ public final class DataUpgrade {
             for (Txn t : txns) before.put(t.id, t.copy());
             List<Valuation> newMarks = new ArrayList<>();
             Set<Long> valued = new HashSet<>();
-            for (Valuation v : dao.valuations()) valued.add(v.holdingId);
-            Report report = upgradeRows(txns, dao.rules(), dao.holdings(), valued, dao.categories(), cur, today, newMarks);
+            List<Valuation> existing = dao.valuations();
+            for (Valuation v : existing) valued.add(v.holdingId);
+            Report report = cur.dataVersion < ROWS_UPGRADED
+                    ? upgradeRows(txns, dao.rules(), dao.holdings(), valued, dao.categories(), cur, today, newMarks)
+                    : new Report();
+            report.orderReview = convertLegacyOrder(txns, existing);
             for (Txn t : txns) {
                 Txn old = before.get(t.id);
                 if (old != null && changed(old, t)) dao.update(t);
@@ -91,7 +100,69 @@ public final class DataUpgrade {
     }
 
     private static boolean changed(Txn a, Txn b) {
-        return a.flags != b.flags || !same(a.cycleEnd, b.cycleEnd) || !same(a.occurrenceDate, b.occurrenceDate);
+        return a.flags != b.flags || a.daySeq != b.daySeq || !same(a.cycleEnd, b.cycleEnd)
+                || !same(a.occurrenceDate, b.occurrenceDate);
+    }
+
+    /**
+     * R17/R18: schema-4 test builds stored "before / after the withdrawal with a value that day" as
+     * flags relative to an unnamed withdrawal. Each affected investment-day is turned once into
+     * explicit positions ({@link Txn#daySeq}) using the reading those builds used (relative to the
+     * latest withdrawal with a value that day; no answer = the order entered), the flags are
+     * cleared, and its entries are marked for review: an answer that was overwritten can't always
+     * be reconstructed. Pure; also used when restoring a backup. Idempotent (no flags remain).
+     *
+     * @return how many investment-days were converted
+     */
+    public static int convertLegacyOrder(List<Txn> txns, List<Valuation> valuations) {
+        Set<Long> linked = new HashSet<>();
+        for (Valuation v : valuations) if (v.txnId != null) linked.add(v.txnId);
+        Map<String, List<Txn>> days = new HashMap<>();
+        Set<String> flagged = new java.util.TreeSet<>();
+        for (Txn t : txns) {
+            boolean flow = t.holdingId != null && (t.type == TxType.INVEST || t.type == TxType.REDEEM);
+            if (!flow) {
+                t.flags &= ~Txn.ORDER_FLAGS; // meaningless here
+                continue;
+            }
+            String k = t.holdingId + ":" + t.date;
+            List<Txn> d = days.get(k);
+            if (d == null) {
+                d = new ArrayList<>();
+                days.put(k, d);
+            }
+            d.add(t);
+            if ((t.flags & Txn.ORDER_FLAGS) != 0) flagged.add(k);
+        }
+        for (String k : flagged) {
+            List<Txn> d = days.get(k);
+            d.sort((a, b) -> Long.compare(a.id, b.id));
+            Txn anchor = null;
+            for (Txn t : d) {
+                if (t.type == TxType.REDEEM && linked.contains(t.id) && (anchor == null || t.id > anchor.id)) anchor = t;
+            }
+            List<Txn> ordered = new ArrayList<>();
+            if (anchor == null) {
+                ordered.addAll(d);
+            } else {
+                List<Txn> after = new ArrayList<>();
+                for (Txn t : d) {
+                    if (t == anchor) continue;
+                    boolean earlier = t.has(Txn.FLAG_BEFORE_SAME_DAY_VALUE)
+                            || (!t.has(Txn.FLAG_AFTER_SAME_DAY_VALUE) && t.id < anchor.id);
+                    if (earlier) ordered.add(t);
+                    else after.add(t);
+                }
+                ordered.add(anchor);
+                ordered.addAll(after);
+            }
+            long seq = 1;
+            for (Txn t : ordered) {
+                t.daySeq = seq++;
+                t.flags = (t.flags & ~Txn.ORDER_FLAGS) | Txn.FLAG_REVIEW_LEGACY;
+            }
+        }
+        return flagged.size();
     }
 
     private static boolean same(Object a, Object b) {
@@ -105,11 +176,14 @@ public final class DataUpgrade {
         public int flaggedFuture;
         public int occurrencesLinked;
         public int valuationsCarried;
+        /** Investment-days whose old before/after answers were turned into positions (R17). */
+        public int orderReview;
         public final List<String> review = new ArrayList<>();
 
         String summary() {
             return "rollovers linked " + rolloversLinked + ", legacy flagged " + flaggedLegacy + ", future flagged "
-                    + flaggedFuture + ", schedule links " + occurrencesLinked + ", values carried " + valuationsCarried;
+                    + flaggedFuture + ", schedule links " + occurrencesLinked + ", values carried " + valuationsCarried
+                    + ", same-day orders to review " + orderReview;
         }
     }
 

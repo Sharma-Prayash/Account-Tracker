@@ -50,6 +50,8 @@ public final class TxnValidator {
         public static final String LOAN = "loan";
         public static final String HOLDING = "holding";
         public static final String ENTRY = "entry";
+        /** R17: an investment entry's same-day order was chosen from a list that has since changed. */
+        public static final String ORDER = "order";
 
         public final String field;
 

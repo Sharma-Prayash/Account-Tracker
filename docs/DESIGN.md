@@ -1,4 +1,8 @@
-# Account Tracker — Design (v0.1 prototype; v0.2 and v0.3 changes in §6–§7)
+# Account Tracker — Design (v0.1 prototype; v0.2 and v0.3 changes in §6–§7; current state in §8)
+
+> **Reading order.** §7 records the v0.3 changes and each review round in the order they were
+> made. Later rounds sometimes replaced earlier rules; those passages are marked *Superseded*.
+> **§8 is the authoritative summary of how the app works now** (after R20).
 
 Personal, offline, single-user Android money manager modelled on Trackwallet, extended so that
 **one bank account can hold several kinds of money that are managed separately**.
@@ -221,9 +225,10 @@ fixed / opening principal), Indian number grouping, and month-end anchors.
 
 ## 7. v0.3 changes (Dec 2026): review findings F01–F08 and improvements I01–I08
 
-Source: `docs/01_Critical_flaws.docx` and `docs/02_System_improvements.docx`. Every item below was
-written and checked statically (read-only). Nothing has been compiled or run yet; the first build in
-Android Studio is the first compile.
+Source: `docs/01_Critical_flaws.docx` and `docs/02_System_improvements.docx`, then the review
+rounds R1–R20. Every item below was written and checked statically (read-only). Nothing has been
+compiled or run yet; the first build in Android Studio is the first compile. For the current rules,
+see §8.
 
 ### Balance definitions (F01, I02)
 * One clock: `domain/AppClock` (freezable in tests). No code calls `LocalDate.now()` directly.
@@ -264,6 +269,9 @@ Android Studio is the first compile.
     before its date;
   * flows dated later are added on top and labelled as an estimate;
   * on the same date, the valuation entered last wins.
+
+  *Superseded* in part: withdrawal-linked values, unknown values, same-day positions and the
+  ordered timeline walk (R10, R15–R20). See §8.
 * `Repository` no longer touches values when flows change (`applyHoldingValue` is gone).
 * Upgrade (`DataUpgrade.legacyValuation`) turns each v0.2 `currentValue` into a valuation:
   * dated `valueUpdated` when no flow came after it;
@@ -274,6 +282,8 @@ Android Studio is the first compile.
 ### Backups (F03, I04)
 * Format 3 adds valuations, `rolloverFrom`, `closedOn`, and the txn occurrence/cycle/flags fields.
   Formats 1 and 2 still restore through the same one-time upgrade as the database.
+  *Superseded:* the format is now 4, and verification compares every field, not only the summary
+  (R3, R17). See §8.
 * Export reads in one transaction and returns a `Summary` (counts plus amount checksums).
   `AutoBackup.buildVerified` then:
   1. encrypts;
@@ -360,7 +370,9 @@ Android Studio is the first compile.
   timings in debug builds (`adb logcat -s AT-Perf`) so they can be measured at 3,650–36,500 entries.
 
 ### Schema v3 (additive only)
-`@AutoMigration(2 → 3)` adds:
+*Superseded:* 2 → 3 is now hand-written, and the database is at schema 5 (R13, R17). See §8.
+
+The original plan: `@AutoMigration(2 → 3)` adds:
 * tables `valuation`, `finance_config`, `audit_event`;
 * columns `account.closedOn`, `txn.occurrenceDate`, `txn.cycleEnd`, `txn.flags` (NOT NULL DEFAULT 0);
 * indices `txn(recurringId, occurrenceDate)` UNIQUE and `txn(cycleEnd)`.
@@ -370,7 +382,7 @@ No column or table is removed or renamed. Data changes happen afterwards, once, 
 commit it next to `1.json` and `2.json`.
 
 ### Tests (I07)
-These are written but haven't run.
+These are written but haven't run. The full current list is in §8.
 * `src/test/.../domain/V3RulesTest`:
   * as-of balances (₹20,000 / ₹15,000 / ₹45,000) and a correction of zero;
   * cycle stats exclude planned entries;
@@ -549,7 +561,8 @@ Deferred until there's a specific need: AI advice, crypto feeds, live database s
     `unknown` with `unknownSince`: left out of totals, with no gain.
   * Any later valuation clears it, and so does an explicit one on the same day. Backup, edit and
     undo work like any linked value.
-* **R16 – same-day order.**
+* **R16 – same-day order.** *Superseded by R17/R18:* the before/after flags below were replaced by
+  explicit positions (`txn.daySeq`).
   * Explicit valuations keep end-of-day meaning and rank last on their day.
   * A withdrawal-linked valuation is a snapshot right after its own withdrawal. On its day it
     covers its withdrawal plus flows flagged `Txn.FLAG_BEFORE_SAME_DAY_VALUE`. Flows flagged
@@ -564,7 +577,7 @@ Deferred until there's a specific need: AI advice, crypto feeds, live database s
     withdrawal's value. A value typed in before a same-day exit no longer outlives it; one added
     afterwards still supersedes it (ties: explicit last).
   * Two withdrawal-linked values on one day follow the stored before/after answer, and each such
-    withdrawal is covered by whichever of the two values comes later.
+    withdrawal is covered by whichever of the two values comes later. (Now by position; see R17.)
 * **Tests:**
   * `ReviewR13R16Test` (JVM): unknown remainder vs legacy, clearing it, an earlier sound basis,
     a full exit, reinvesting after an exit, an exit after reinvesting, explicit order beating entry
@@ -574,3 +587,174 @@ Deferred until there's a specific need: AI advice, crypto feeds, live database s
     withdrawal and kept through restore.
   * `MigrationV2toV3Test`: v2 → 4, both schema-3 layouts → 4 with values kept (each opened twice),
     and a clean install at schema 4.
+
+### Fourth review (V4_REVIEW_R17_R19.md, R17–R19), fixed statically
+
+* **One cause for R17 and R18:** the R16 flags stored "before / after *a* withdrawal with a value"
+  on each entry. A third entry, or deleting one, changed what those answers meant.
+* **The replacement is an explicit per-day order.**
+  * `txn.daySeq` (schema 5, `DEFAULT 0`, added only if missing by `MIGRATION_4_5`) is an
+    investment entry's position among the same investment's entries that day. The order is
+    `Txn.DAY_ORDER` = (daySeq, id), so older rows keep the order they were entered in.
+  * `Repository.placeInDay` runs inside the save transaction. It inserts or moves only the saved
+    entry, at the chosen `Placement` position, and renumbers that day 1…n. Surviving pairs never
+    swap. It refuses a `Placement` whose list of other ids no longer matches (stale).
+  * Without a placement, an unchanged day keeps its place, and a new or moved entry goes last.
+    Scheduled investment postings go last too.
+  * Delete removes only the entry and its linked value: nothing else is renumbered or rewritten.
+  * `syncValueAfterWithdrawal` no longer writes to other entries. `AfterWithdrawal.othersBefore`
+    is gone.
+  * The editor lists the day's other entries (#n, kind, amount, note or account) and offers
+    first / between / last. It asks for new or moved entries, a withdrawal's new value, and
+    entries under legacy review.
+  * Legacy: `DataUpgrade.convertLegacyOrder` (data version 4, also run on restore) turns old flags
+    into positions using the reading those builds used, clears the flags and marks the day's
+    entries `FLAG_REVIEW_LEGACY` for review. The flags are never written again.
+* **R19 – `HoldingValue` is now a walk through the timeline in effective order.**
+  * Events are ordered by date, then within a day: flows by `DAY_ORDER`, and a withdrawal's value
+    right after its withdrawal. An explicit value goes at end of day, or just before a same-day
+    withdrawal whose value was entered after it.
+  * A withdrawal that takes the running estimate below zero makes it unknown. Deposits after that
+    are recorded as cash and cost but can't clear it. Only a later value can: explicit, a known
+    remainder, or a full exit at 0.
+  * "I don't know what's left" keeps a running estimate only if one is sound at that point.
+  * Estimates whose basis stays sound throughout are unchanged.
+* **Tests:**
+  * `ReviewR17R19Test` (JVM): a withdrawal between purchases, equal amounts, withdrawal first or
+    last, undo of a second withdrawal, a deposit after an exhausted estimate, a fresh value then
+    later flows, a sound basis kept, a full exit resolving it.
+  * `LegacyOrderTest`: flag conversion, run once and idempotent.
+  * Updated tests: `ReviewR13R16Test` uses positions instead of flags.
+  * Device tests: placement between purchases, stale placement refused with nothing written,
+    second withdrawal undone (order, value, cash and valuations restored), moving to another day,
+    order kept through restore, R19 through the repository.
+  * `MigrationV2toV3Test`: schema 4 → 5 and a clean install at 5.
+* **After the independent static review of this patch:**
+  * A stale order (`Problem.ORDER`) makes the editor reload the day's entries and ask again,
+    instead of refusing every retry.
+  * A new or moved investment entry on a day the screen saw as empty is still checked (an empty
+    `Placement`).
+  * The order picker appears whenever the day has other entries for that investment, including
+    plain edits, so an existing order can always be corrected.
+  * Backup `FORMAT` is now 4 (it carries `daySeq`), so older builds refuse it rather than drop the
+    order.
+  * A device test covers a database at data version 3: only the newer data step runs, and nothing
+    is flagged twice.
+* **Schema:** keep the build-generated `5.json`; there is no `3.json` or `4.json`.
+
+### R20 (boundary), fixed statically
+
+* **Cause.** "Only part withdrawn, I don't know what's left" kept a running estimate whenever one
+  was "known". A withdrawal equal to the last value left that estimate at exactly ₹0, so the
+  marker didn't trigger, and the holding showed as a known ₹0 (as if fully sold).
+* **Fix,** local to `HoldingValue.compute`: the marker now turns the value unknown unless the
+  running estimate is **above** zero. A partial withdrawal means something is left, so zero or
+  less isn't a sound estimate.
+  * The flow rule is unchanged: a withdrawal with no answer becomes unknown only below zero.
+  * A confirmed full exit is a linked value of 0, not the marker, so it stays a known ₹0.
+  * R19 propagation is untouched: deposits after it can't resolve it.
+  * No schema change.
+* **Tests:**
+  * `ReviewR20Test`: T01–T08 from the report.
+  * Device test `partialUnknownEqualToTheLastValueStaysUnknown`: the marker survives restore, and
+    undo restores ₹8,000.
+
+---
+
+## 8. Current design (authoritative, after R20)
+
+Everything here was written and checked by reading only. Nothing has been compiled or run.
+
+### Database and upgrades
+* **Room schema 5**, SQLCipher-encrypted. Every step only adds; there's never a destructive fallback.
+
+  | From → to | How | Adds |
+  |---|---|---|
+  | 1 → 2 | `@AutoMigration` (from `1.json`, `2.json`) | person, loan; txn.personId / loanId; recurring.promptedFor |
+  | 2 → 3 | `Migrations.MIGRATION_2_3` (hand-written: no `3.json` was kept) | valuation, finance_config, audit_event; account.closedOn; txn.occurrenceDate / cycleEnd / flags; their indices |
+  | 3 → 4 | `MIGRATION_3_4`, each column only if missing (two schema-3 layouts exist) | finance_config.pendingRepairFrom, recurring.revision, valuation.txnId |
+  | 4 → 5 | `MIGRATION_4_5`, only if missing | txn.daySeq |
+
+* **Data versions** (`DataUpgrade.ensure`, one transaction each, no amount ever changed):
+  * 3 = the v0.3 row upgrade: settings into the database, legacy rollovers linked, future rows
+    flagged, values carried over.
+  * 4 = legacy before/after flags turned into `daySeq`, with the entries marked for review.
+  * A database at 3 runs only the step to 4.
+* **Schema files:** keep `app/schemas/.../5.json` from the first build. There is no `3.json` or `4.json`.
+
+### Balances, cycles and rollover
+* **As-of balances.** Entries dated today or earlier count; later ones are *planned* (forecast
+  only). One clock: `AppClock`.
+* **Cycles** follow received salary only: dated on or before today, and not an unconfirmed
+  automatic posting. A salary within 6 days of the nominal day moves the boundary. The rollover
+  waits at most that long.
+* **Rollover moves** (`RolloverPlanner`) are recalculated in the same transaction as any write that
+  affects a closed cycle. Recalculation starts 6 days before the change, because a salary can move
+  a boundary. All new moves are validated before the first write.
+* **Closed accounts are never changed silently.**
+  * If a correction would change one, user writes are refused.
+  * In maintenance, the day the correction must start from is stored (`pendingRepairFrom`) with
+    the payments that caused it. Later cycles still close.
+  * The correction is applied on reopen and included before closing another account. Changing
+    the cycle settings is refused while it's blocked (R14).
+
+### Investments (`domain/HoldingValue`)
+* **Cost** comes from flows and **value** from valuations. Gain = value + withdrawn − invested.
+* **Effective order:** a timeline sorted by date. Within a day:
+  * flows by `Txn.DAY_ORDER` (daySeq, then id);
+  * a withdrawal-linked value comes right after its withdrawal;
+  * an explicit value comes at end of day, unless it was entered before a same-day withdrawal's
+    value, in which case it comes just before that withdrawal.
+* **Same-day positions** (`Txn.daySeq`) are set only by `Repository.placeInDay`, inside the save
+  transaction:
+  * only the saved entry is inserted or moved, and the day is renumbered 1…n;
+  * a stale `Placement` is refused with `Problem.ORDER`, and the editor reloads the day and asks again;
+  * delete never renumbers.
+* **Withdrawal answers** are stored as a valuation linked by `txnId`:
+  * **Everything** = 0;
+  * **part, known** = the amount;
+  * **part, "I don't know"** = a `FLAG_VALUE_UNKNOWN` marker.
+* **The walk:** a valuation sets the running value. Flows add to or subtract from it, and the result is an estimate.
+  * A withdrawal that takes it **below 0** makes it unknown (R10, R19).
+  * A "don't know" marker keeps the estimate only while it's **above 0** (R15, R20).
+  * Once unknown, flows can't clear it; only a later valuation can.
+  * Unknown is never shown as a number. It's left out of totals, which say they're incomplete, with no gain.
+
+### Schedules
+* One entry per occurrence, enforced by a unique index (recurringId, occurrenceDate).
+* Automatic postings are `FLAG_UNVERIFIED` until confirmed. Confirming a salary repairs from its
+  date.
+* `RecurringRule.revision` goes up on every edit, every progress step and every end.
+* Mark, skip, not yet and end check the due date **and** the revision the screen showed.
+  * They return `MarkResult` (RECORDED / ALREADY_RECORDED / STALE / CHANGED / MISSING).
+  * Stale edits and deletes are refused.
+* Creating a schedule with past payments (`createRuleWithPast`) is one transaction. It records
+  exactly the count the user saw.
+
+### Backups
+* **Format 4.** It carries every table and the config row (including `pendingRepairFrom`,
+  `revision`, `txnId`, `flags` and `daySeq`).
+* **Restore** happens in two stages: `stage` validates (and converts legacy order flags), then
+  `apply` writes everything in one transaction.
+* **Verification:** every export is checked by decrypting it, staging it and re-serialising it,
+  which must match character for character. The file is then read back byte for byte.
+* **Pruning** of automatic backups deletes only files in this install's ownership manifest.
+
+### Tests (written, not yet run)
+* **JVM:**
+  * `DomainTest`, `V3RulesTest`, `DataUpgradeTest`, `ReminderDaysTest`;
+  * `ReviewR8R12Test`, `ReviewR13R16Test`, `ReviewR17R19Test`, `ReviewR20Test`;
+  * `LegacyOrderTest`.
+* **Device, emulator only:**
+  * `RepositoryIntegrationTest`: repository rules, schedules, rollover, closure, backups,
+    R8–R20 scenarios;
+  * `MigrationV2toV3Test`: v2, both schema-3 layouts and schema 4 upgrading to 5; data version
+    3 → 4; a clean install.
+
+### Before the first release
+1. Build. Commit `5.json`.
+2. Run `testDebugUnitTest`.
+3. Run `connectedDebugAndroidTest` on an emulator.
+4. Take an encrypted backup on the phone, then install over v0.2 with the same signing key.
+5. Restore that backup on an emulator and compare.
+6. Write down any check that wasn't run.

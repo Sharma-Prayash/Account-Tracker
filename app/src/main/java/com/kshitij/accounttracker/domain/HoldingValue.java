@@ -3,6 +3,7 @@ package com.kshitij.accounttracker.domain;
 import com.kshitij.accounttracker.data.entity.Txn;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -12,33 +13,35 @@ import java.util.Map;
  * <ul>
  *   <li><b>Cost</b> is rebuilt from money flows (INVEST in, REDEEM out, plus what was invested
  *       before the app). Editing or deleting a flow changes only the cost.</li>
- *   <li><b>Value</b> comes from the latest valuation on or before the day asked about. Flows after
- *       it are added on top and the result is labelled an estimate until a newer one is entered.</li>
+ *   <li><b>Value</b> comes from the latest valuation; flows after it are added on top and the
+ *       result is labelled an estimate until a newer valuation is entered.</li>
  * </ul>
  * Without any valuation, the value is an interest-based estimate (RD/FD/PPF with a rate) or
  * simply invested minus withdrawn.
  *
- * <p><b>Two kinds of valuation (R16).</b>
+ * <p><b>One effective order (R16–R18).</b> Everything is evaluated as a timeline:
  * <ul>
- *   <li>An <b>explicit</b> value ("Update current value") is an END-OF-DAY value: it covers every
- *       flow dated on or before its date. Against a withdrawal's value on the same day, the one
- *       entered later counts (an explicit value typed in before a same-day exit doesn't outlive it;
- *       one added afterwards supersedes it). With equal entry times the explicit one ranks last.</li>
- *   <li>A value entered <b>with a withdrawal</b> ("what's left", linked by {@link Mark#txnId}) is a
- *       snapshot right AFTER that withdrawal. On its day it covers the withdrawal itself and the
- *       flows that happened before it; flows after it are added on top. Within a day the order is
- *       your explicit answer when you gave one ({@link Txn#FLAG_BEFORE_SAME_DAY_VALUE} /
- *       {@link Txn#FLAG_AFTER_SAME_DAY_VALUE}), otherwise the order the entries were made. Both are
- *       stored with the entries, so edits, undo and restores keep the same order.</li>
+ *   <li>by date; within a day, an investment's flows by their stored position
+ *       ({@link Txn#DAY_ORDER}: position, then entry order);</li>
+ *   <li>a value entered WITH a withdrawal ({@link Mark#txnId}) sits right after that withdrawal:
+ *       it covers exactly the activity up to and including it;</li>
+ *   <li>an explicit value ("Update current value") is an END-OF-DAY value, except that one typed
+ *       in before a same-day withdrawal's value was entered sits just before that withdrawal (it
+ *       can't outlive a later exit). Equal entry times: end of day.</li>
  * </ul>
  *
- * <p><b>Unknown values (R10, R15).</b> The value is reported as {@link Result#unknown} (never as a
- * number, never silently as zero) when
+ * <p><b>When the value is unknown (R10, R15, R19).</b> Walking the timeline from the latest
+ * reliable value:
  * <ul>
- *   <li>the last value minus later withdrawals is below zero (it gained by an unknown amount), or</li>
- *   <li>you withdrew part of it and said you don't know what's left ({@link Mark#unknown}), and no
- *       earlier value or interest estimate gives a sound estimate. A later value clears it.</li>
+ *   <li>a withdrawal that takes the estimate below zero shows the investment gained by an
+ *       unknown amount: from there the value is {@link Result#unknown}. Later deposits are
+ *       still recorded as cash and cost, but can't make it known again;</li>
+ *   <li>"only part withdrawn, I don't know what's left" ({@link Mark#unknown}) keeps an estimate
+ *       only if a sound one is running at that point, i.e. above zero: part is left, so an
+ *       estimate of zero or less can't be right (R20). Otherwise it is unknown from there.</li>
  * </ul>
+ * Only a later value (explicit, or entered with a withdrawal, including a full exit at 0) makes
+ * it known again. Unknown is never shown as a number or silently as zero, and totals leave it out.
  */
 public final class HoldingValue {
     private HoldingValue() {}
@@ -82,7 +85,7 @@ public final class HoldingValue {
         public long invested;
         public long redeemed;
         public long value;
-        /** The valuation the value is based on, or null. */
+        /** The valuation the value is based on (for unknown: the last reliable one), or null. */
         public Mark mark;
         /** Net money added (+) or withdrawn (−) after the valuation, included in {@link #value}. */
         public long flowsAfterMark;
@@ -91,7 +94,7 @@ public final class HoldingValue {
         public boolean interestBased;
         /**
          * The value can't be worked out. {@link #value} is then 0 and must not be shown or added up
-         * as a value; ask for one.
+         * as a value, and no gain should be shown; ask for one.
          */
         public boolean unknown;
         /** When {@link #unknown} because of a partial withdrawal with no known remainder: its day. */
@@ -106,66 +109,76 @@ public final class HoldingValue {
         }
     }
 
-    /** Lookups for ordering same-day events: flows by id, withdrawal-linked values by withdrawal. */
-    static final class Day {
-        final Map<Long, Txn> flowById = new HashMap<>();
-        final Map<Long, Mark> markByTxn = new HashMap<>();
+    /** One point on the timeline. */
+    static final class Event implements Comparable<Event> {
+        final LocalDate date;
+        /** 0 = among the day's flows, 1 = after them (a withdrawal's value whose entry is missing), 2 = end of day. */
+        final int phase;
+        final long seq;
+        final long txnId;
+        /** −1 just before the entry, 0 the entry itself, 1 just after it. */
+        final int sub;
+        final long tie;
+        final Txn flow;
+        final Mark mark;
 
-        Day(List<Txn> flows, List<Mark> marks) {
-            if (flows != null) for (Txn t : flows) flowById.put(t.id, t);
-            if (marks != null) for (Mark m : marks) if (m.linked()) markByTxn.put(m.txnId, m);
+        Event(LocalDate date, int phase, long seq, long txnId, int sub, long tie, Txn flow, Mark mark) {
+            this.date = date;
+            this.phase = phase;
+            this.seq = seq;
+            this.txnId = txnId;
+            this.sub = sub;
+            this.tie = tie;
+            this.flow = flow;
+            this.mark = mark;
+        }
+
+        @Override
+        public int compareTo(Event o) {
+            int c = date.compareTo(o.date);
+            if (c != 0) return c;
+            if (phase != o.phase) return Integer.compare(phase, o.phase);
+            if (seq != o.seq) return Long.compare(seq, o.seq);
+            if (txnId != o.txnId) return Long.compare(txnId, o.txnId);
+            if (sub != o.sub) return Integer.compare(sub, o.sub);
+            return Long.compare(tie, o.tie);
         }
     }
 
-    /** Does a flow on the mark's day happen before it (so the mark already includes it)? */
-    static boolean coveredBy(Txn t, Mark m, Day day) {
-        if (t.date.isBefore(m.date)) return true;
-        if (t.date.isAfter(m.date)) return false;
-        if (!m.linked()) return true;                       // end of day: covers the whole day
-        if (t.id == m.txnId) return true;                   // the withdrawal it was entered with
-        // Another withdrawal with its own value that day: whichever of the two values comes later.
-        Mark own = day.markByTxn.get(t.id);
-        if (own != null && own.date.equals(m.date)) return later(m, own, day);
-        if (t.has(Txn.FLAG_BEFORE_SAME_DAY_VALUE)) return true;
-        if (t.has(Txn.FLAG_AFTER_SAME_DAY_VALUE)) return false;
-        return t.id < m.txnId;                              // no answer: the order they were entered
-    }
-
-    /**
-     * True if {@code a} comes after {@code b}. Later date first. Same day: explicit vs a
-     * withdrawal's value by entry time (ties: explicit last); two withdrawals' values by your
-     * before/after answer, else entry order; two explicit values by entry order.
-     */
-    static boolean later(Mark a, Mark b, Day day) {
-        if (!a.date.equals(b.date)) return a.date.isAfter(b.date);
-        if (a.linked() != b.linked()) {
-            Mark explicit = a.linked() ? b : a;
-            Mark linked = a.linked() ? a : b;
-            boolean explicitLast = explicit.createdAt >= linked.createdAt;
-            return (a == explicit) == explicitLast;
+    /** The timeline up to {@code asOf}, in effective order. */
+    static List<Event> timeline(List<Txn> flows, List<Mark> marks, LocalDate asOf) {
+        List<Event> out = new ArrayList<>();
+        Map<Long, Txn> byId = new HashMap<>();
+        for (Txn t : flows) {
+            if (t.date.isAfter(asOf)) continue;
+            if (t.type != TxType.INVEST && t.type != TxType.REDEEM) continue;
+            byId.put(t.id, t);
+            out.add(new Event(t.date, 0, t.daySeq, t.id, 0, 0, t, null));
         }
-        if (a.linked() && !a.txnId.equals(b.txnId)) {
-            Txn wa = day.flowById.get(a.txnId);
-            Txn wb = day.flowById.get(b.txnId);
-            if (wa != null && wb != null) {
-                // An answer was stored on the other withdrawal relative to this one (R16).
-                boolean aAfter = wa.has(Txn.FLAG_AFTER_SAME_DAY_VALUE) || wb.has(Txn.FLAG_BEFORE_SAME_DAY_VALUE);
-                boolean bAfter = wb.has(Txn.FLAG_AFTER_SAME_DAY_VALUE) || wa.has(Txn.FLAG_BEFORE_SAME_DAY_VALUE);
-                if (aAfter != bAfter) return aAfter;
-            }
-            return a.txnId > b.txnId;
-        }
-        return a.id > b.id;
-    }
-
-    private static Mark latest(List<Mark> marks, LocalDate asOf, boolean knownOnly, Day day) {
-        Mark best = null;
-        if (marks == null) return null;
+        if (marks == null) marks = new ArrayList<>();
+        List<Mark> linked = new ArrayList<>();
         for (Mark m : marks) {
-            if (m.date.isAfter(asOf) || (knownOnly && m.unknown)) continue;
-            if (best == null || later(m, best, day)) best = m;
+            if (m.date.isAfter(asOf) || !m.linked()) continue;
+            linked.add(m);
+            Txn w = byId.get(m.txnId);
+            if (w != null && w.date.equals(m.date)) out.add(new Event(m.date, 0, w.daySeq, w.id, 1, m.id, null, m));
+            else out.add(new Event(m.date, 1, 0, 0, 0, m.id, null, m));
         }
-        return best;
+        for (Mark m : marks) {
+            if (m.date.isAfter(asOf) || m.linked()) continue;
+            // Typed in before a same-day withdrawal's value was entered: it describes the position
+            // before that withdrawal, so it sits just before it (the earliest such one that day).
+            Txn before = null;
+            for (Mark l : linked) {
+                if (!l.date.equals(m.date) || m.createdAt >= l.createdAt) continue;
+                Txn w = byId.get(l.txnId);
+                if (w != null && w.date.equals(m.date) && (before == null || Txn.DAY_ORDER.compare(w, before) < 0)) before = w;
+            }
+            if (before != null) out.add(new Event(m.date, 0, before.daySeq, before.id, -1, m.id, null, m));
+            else out.add(new Event(m.date, 2, 0, 0, 0, m.id, null, m));
+        }
+        java.util.Collections.sort(out);
+        return out;
     }
 
     /**
@@ -183,49 +196,64 @@ public final class HoldingValue {
             if (t.type == TxType.INVEST) r.invested += t.amount;
             else if (t.type == TxType.REDEEM) r.redeemed += t.amount;
         }
-        Day day = new Day(flows, marks);
-        Mark top = latest(marks, asOf, false, day);
-        if (top != null && top.unknown) {
-            // R15: you said you don't know what's left. Use an earlier sound basis if there is one.
-            Mark basis = latest(marks, asOf, true, day);
-            if (basis != null) {
-                long after = flowsAfter(flows, basis, asOf, day);
-                long v = basis.value + after;
-                if (v >= 0) {
-                    r.mark = basis;
-                    r.flowsAfterMark = after;
-                    r.value = v;
-                    r.estimate = true;
-                    return r;
+
+        // 0 = no value yet, 1 = known (running estimate), 2 = unknown
+        int state = 0;
+        long running = 0;
+        long after = 0;
+        Mark basis = null;
+        LocalDate unknownSince = null;
+        boolean unknownWithoutBasis = false;
+        for (Event e : timeline(flows, marks, asOf)) {
+            if (e.flow != null) {
+                if (state != 1) continue; // before any value: cost only; unknown: stays unknown (R19)
+                long signed = e.flow.type == TxType.INVEST ? e.flow.amount : -e.flow.amount;
+                running += signed;
+                after += signed;
+                if (signed < 0 && running < 0) {
+                    // Withdrew more than the estimate: it gained by an unknown amount (R10/R19).
+                    state = 2;
+                    unknownSince = null;
+                    unknownWithoutBasis = false;
                 }
-            } else if (interestEstimate != null) {
+            } else if (e.mark.unknown) {
+                // "I don't know what's left": keep a sound running estimate; otherwise unknown (R15).
+                // R20: a PARTIAL withdrawal means something is left, so an estimate it brought to
+                // zero (or below) isn't sound either. (A confirmed full exit is a value of 0, not
+                // this marker, so it still gives a known zero.)
+                if (state != 1 || running <= 0) {
+                    if (state == 0) unknownWithoutBasis = true;
+                    state = 2;
+                    unknownSince = e.mark.date;
+                }
+            } else {
+                state = 1;
+                running = e.mark.value;
+                after = 0;
+                basis = e.mark;
+                unknownSince = null;
+                unknownWithoutBasis = false;
+            }
+        }
+
+        if (state == 1) {
+            r.mark = basis;
+            r.flowsAfterMark = after;
+            r.value = running;
+            r.estimate = after != 0;
+        } else if (state == 2) {
+            if (unknownWithoutBasis && basis == null && interestEstimate != null) {
+                // No value was ever entered, but the interest rate gives an estimate.
                 r.value = interestEstimate;
                 r.estimate = true;
                 r.interestBased = true;
                 return r;
             }
             r.unknown = true;
-            r.unknownSince = top.date;
+            r.unknownSince = unknownSince;
             r.mark = basis;
             r.value = 0;
             r.estimate = true;
-            return r;
-        }
-        if (top != null) {
-            long after = flowsAfter(flows, top, asOf, day);
-            r.mark = top;
-            long v = top.value + after;
-            if (v < 0 && after < 0) {
-                // More was withdrawn since the value than it was worth then: it gained in between,
-                // by an unknown amount. Not a value; and not zero either (part may remain).
-                r.unknown = true;
-                r.value = 0;
-                r.estimate = true;
-            } else {
-                r.flowsAfterMark = after;
-                r.value = v;
-                r.estimate = after != 0;
-            }
         } else if (interestEstimate != null) {
             r.value = interestEstimate;
             r.estimate = true;
@@ -234,16 +262,5 @@ public final class HoldingValue {
             r.value = Math.max(0, r.invested - r.redeemed);
         }
         return r;
-    }
-
-    /** Net money added (+) / withdrawn (−) after {@code m}, up to {@code asOf}. */
-    private static long flowsAfter(List<Txn> flows, Mark m, LocalDate asOf, Day day) {
-        long after = 0;
-        for (Txn t : flows) {
-            if (t.date.isAfter(asOf) || coveredBy(t, m, day)) continue;
-            if (t.type == TxType.INVEST) after += t.amount;
-            else if (t.type == TxType.REDEEM) after -= t.amount;
-        }
-        return after;
     }
 }

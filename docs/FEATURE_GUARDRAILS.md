@@ -1,6 +1,16 @@
 # Account Tracker | Implementation checks for new features
 
-15 December 2026 · Schema 3 baseline · Companion to 03_New_features.docx
+15 December 2026 · Schema 3 baseline (current code: schema 5, backup format 4, after R20) · Companion to 03_New_features.docx
+
+> **Status note (added after R20).** Several checks below are already met by the current code. See
+> `DESIGN.md` §8.
+> * Stale actions carry a due date and revision (schedules).
+> * Same-day investment order is explicit (`txn.daySeq`).
+> * Dated valuations stay independent of flows, and an estimate becomes "unknown" when it can't be
+>   supported.
+> * Restores are compared field by field.
+>
+> New features must still follow every row.
 
 Use the applicable rows as acceptance tests in each feature PR. The items below are proposed engineering requirements. They do not imply that these features are implemented.
 

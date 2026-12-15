@@ -37,11 +37,13 @@ public class Txn {
     public static final int FLAG_REVIEW_LEGACY = 4;
     public static final int REVIEW_FLAGS = FLAG_REVIEW_FUTURE | FLAG_REVIEW_LEGACY;
     /**
-     * R16: an investment flow on the same day as a withdrawal that has "what's left" entered with
-     * it, and you said it happened BEFORE that withdrawal (so that value already includes it).
+     * LEGACY (schema-4 test builds only): "before / after the withdrawal with a value that day".
+     * The answer was relative to an unnamed withdrawal, so it could change meaning (R17, R18).
+     * Replaced by {@link #daySeq}; converted once and the entries marked for review
+     * ({@code DataUpgrade.convertLegacyOrder}). Never written any more.
      */
     public static final int FLAG_BEFORE_SAME_DAY_VALUE = 8;
-    /** R16: …and you said it happened AFTER that withdrawal (added on top of that value). */
+    /** LEGACY, see {@link #FLAG_BEFORE_SAME_DAY_VALUE}. */
     public static final int FLAG_AFTER_SAME_DAY_VALUE = 16;
     public static final int ORDER_FLAGS = FLAG_BEFORE_SAME_DAY_VALUE | FLAG_AFTER_SAME_DAY_VALUE;
 
@@ -86,6 +88,26 @@ public class Txn {
     /** v3: review flags ({@link #FLAG_UNVERIFIED} …). */
     @ColumnInfo(defaultValue = "0")
     public int flags;
+    /**
+     * v5 (R17/R18): the position of an investment entry (INVEST / REDEEM) among the same
+     * investment's entries on the same day. Order within that day is (daySeq, id): 0 for older
+     * rows, which therefore keep the order they were entered in. Set only by the repository, which
+     * moves just the one entry being saved and keeps every other pair in order.
+     */
+    @ColumnInfo(defaultValue = "0")
+    public long daySeq;
+
+    /**
+     * The order of one investment's entries within a day (R17): position, then the order they
+     * were entered in. Every screen and calculation uses this one order.
+     */
+    public static final java.util.Comparator<Txn> DAY_ORDER = (a, b) -> a.daySeq != b.daySeq
+            ? Long.compare(a.daySeq, b.daySeq) : Long.compare(a.id, b.id);
+
+    /** An investment money flow (the entries that have a same-day order). */
+    public boolean isInvestmentFlow() {
+        return holdingId != null && (type == TxType.INVEST || type == TxType.REDEEM);
+    }
 
     public boolean has(int flag) {
         return (flags & flag) != 0;
@@ -117,6 +139,7 @@ public class Txn {
         t.occurrenceDate = occurrenceDate;
         t.cycleEnd = cycleEnd;
         t.flags = flags;
+        t.daySeq = daySeq;
         return t;
     }
 }

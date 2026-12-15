@@ -799,7 +799,7 @@ public class RepositoryIntegrationTest {
         assertEquals(1, db.dao().valuations().size());
     }
 
-    // R16: a same-day purchase after a full exit is counted, in the order you said.
+    // R16–R18: a same-day purchase after a full exit is counted, in the position you chose.
     @Test
     public void sameDayOrderIsStoredAndSurvivesRestore() {
         long acc = account("Bank", 0);
@@ -807,12 +807,12 @@ public class RepositoryIntegrationTest {
         h.name = "MF";
         repo.saveHolding(h, null, null);
         repo.saveTxn(flow(acc, h.id, TxType.INVEST, 8_000, "2026-01-10"));
-        // Entered out of order: the 3 PM purchase first, then the 11 AM full exit.
+        // Entered out of order: the 3 PM purchase first, then the 11 AM full exit, placed first.
         Txn reinvest = flow(acc, h.id, TxType.INVEST, 3_000, "2026-06-01");
         repo.saveTxn(reinvest);
         Txn exit = flow(acc, h.id, TxType.REDEEM, 10_000, "2026-06-01");
-        repo.saveTxn(exit, Repository.AfterWithdrawal.all().withOthersBefore(false)); // "they happened after"
-        assertTrue(db.dao().txn(reinvest.id).has(Txn.FLAG_AFTER_SAME_DAY_VALUE));
+        repo.saveTxn(exit, Repository.AfterWithdrawal.all(), new Repository.Placement(ids(reinvest.id), 0));
+        assertTrue(db.dao().txn(exit.id).daySeq < db.dao().txn(reinvest.id).daySeq);
         Snapshot.HoldingStats hs = stats(h.id);
         assertEquals(3_000 * R, hs.value);
         assertEquals(2_000 * R, hs.gain());
@@ -820,12 +820,130 @@ public class RepositoryIntegrationTest {
         backupAndRestore();
         assertEquals(3_000 * R, stats(h.id).value);
 
-        // Moving the purchase to another day drops the answer (it belonged to that day).
+        // Moving the purchase to the next day keeps it after the exit; the exit's day is unchanged.
         Txn moved = db.dao().txn(reinvest.id).copy();
         moved.date = LocalDate.parse("2026-06-02");
-        moved.flags &= ~Txn.ORDER_FLAGS; // what the editor does when the day changes
         repo.saveTxn(moved);
-        assertEquals(3_000 * R, stats(h.id).value);              // still after the exit
-        assertEquals(0, db.dao().txn(reinvest.id).flags & Txn.ORDER_FLAGS);
+        assertEquals(3_000 * R, stats(h.id).value);
+    }
+
+    private static List<Long> ids(long... v) {
+        List<Long> out = new java.util.ArrayList<>();
+        for (long x : v) out.add(x);
+        return out;
+    }
+
+    /** Effective order of an investment's entries on a day, as ids. */
+    private List<Long> dayOrder(long holdingId, String date) {
+        List<Txn> d = db.dao().holdingFlowsOn(holdingId, LocalDate.parse(date));
+        d.sort(Txn.DAY_ORDER);
+        List<Long> out = new java.util.ArrayList<>();
+        for (Txn t : d) out.add(t.id);
+        return out;
+    }
+
+    // R17: both purchases entered first; the withdrawal placed between them. R18: a second
+    // withdrawal added and undone restores the value without changing anyone else's position.
+    @Test
+    public void withdrawalBetweenPurchasesAndUndo() {
+        long acc = account("Bank", 0);
+        Holding h = new Holding();
+        h.name = "MF";
+        repo.saveHolding(h, null, null);
+        repo.saveTxn(flow(acc, h.id, TxType.INVEST, 8_000, "2026-01-10"));
+        Txn morning = flow(acc, h.id, TxType.INVEST, 1_000, "2026-06-01");
+        repo.saveTxn(morning);
+        Txn afternoon = flow(acc, h.id, TxType.INVEST, 3_000, "2026-06-01");
+        repo.saveTxn(afternoon);
+        Txn noon = flow(acc, h.id, TxType.REDEEM, 10_000, "2026-06-01");
+        repo.saveTxn(noon, Repository.AfterWithdrawal.all(), new Repository.Placement(ids(morning.id, afternoon.id), 1));
+        assertEquals(ids(morning.id, noon.id, afternoon.id), dayOrder(h.id, "2026-06-01"));
+        assertEquals(3_000 * R, stats(h.id).value);
+        assertEquals(1_000 * R, stats(h.id).gain());
+        long cash = total(acc);
+
+        // A choice made on an out-of-date list is refused, and nothing is written.
+        Txn stale = flow(acc, h.id, TxType.REDEEM, 500, "2026-06-01");
+        int before = db.dao().txnCount();
+        try {
+            repo.saveTxn(stale, Repository.AfterWithdrawal.partial(2_500 * R), new Repository.Placement(ids(morning.id, afternoon.id), 2));
+            fail("stale order accepted");
+        } catch (TxnValidator.Problem expected) {
+            // ok
+        }
+        assertEquals(before, db.dao().txnCount());
+        assertEquals(0, stale.id);
+
+        // Second withdrawal, last that day, with ₹2,500 left.
+        Txn second = flow(acc, h.id, TxType.REDEEM, 500, "2026-06-01");
+        repo.saveTxn(second, Repository.AfterWithdrawal.partial(2_500 * R),
+                new Repository.Placement(ids(morning.id, noon.id, afternoon.id), 3));
+        assertEquals(2_500 * R, stats(h.id).value);
+        List<Long> withSecond = dayOrder(h.id, "2026-06-01");
+
+        repo.deleteTxn(second.id);                                      // undo
+        assertEquals(ids(morning.id, noon.id, afternoon.id), dayOrder(h.id, "2026-06-01"));
+        assertEquals(3_000 * R, stats(h.id).value);
+        assertEquals(cash, total(acc));
+        assertEquals(1, db.dao().valuations().size());                  // the first exit's value
+        assertEquals(4, withSecond.size());
+
+        // Moving the noon withdrawal to another day keeps the others' order on both days.
+        Txn movedNoon = db.dao().txn(noon.id).copy();
+        movedNoon.date = LocalDate.parse("2026-06-03");
+        repo.saveTxn(movedNoon, null, null);
+        assertEquals(ids(morning.id, afternoon.id), dayOrder(h.id, "2026-06-01"));
+        assertEquals(ids(noon.id), dayOrder(h.id, "2026-06-03"));
+        // Its value moved with it: everything up to 3 June is inside it.
+        assertEquals(0, stats(h.id).value);
+
+        backupAndRestore();                                             // order kept exactly
+        assertEquals(ids(morning.id, afternoon.id), dayOrder(h.id, "2026-06-01"));
+        assertEquals(0, stats(h.id).value);
+    }
+
+    // R19: once a withdrawal exhausts the estimate, a later deposit can't make it known again.
+    @Test
+    public void depositAfterAnExhaustedEstimateStaysUnknown() {
+        long acc = account("Bank", 0);
+        Holding h = new Holding();
+        h.name = "MF";
+        repo.saveHolding(h, null, null);
+        repo.saveTxn(flow(acc, h.id, TxType.INVEST, 8_000, "2026-01-10"));
+        repo.addValuation(h.id, LocalDate.parse("2026-02-01"), 8_000 * R, null);
+        repo.saveTxn(flow(acc, h.id, TxType.REDEEM, 10_000, "2026-06-01"), Repository.AfterWithdrawal.partial(null));
+        repo.saveTxn(flow(acc, h.id, TxType.INVEST, 3_000, "2026-06-02"));
+        Snapshot.HoldingStats hs = stats(h.id);
+        assertTrue(hs.unknown);
+        assertEquals(-1_000 * R, total(acc));                            // cash still recorded
+        repo.addValuation(h.id, LocalDate.parse("2026-06-10"), 8_000 * R, null);
+        hs = stats(h.id);
+        assertTrue(!hs.unknown);
+        assertEquals(8_000 * R, hs.value);
+    }
+
+    // R20: "only part, I don't know" for a withdrawal equal to the last value is unknown, not ₹0;
+    // it survives a restore, and deleting the withdrawal brings back the ₹8,000.
+    @Test
+    public void partialUnknownEqualToTheLastValueStaysUnknown() {
+        long acc = account("Bank", 0);
+        Holding h = new Holding();
+        h.name = "MF";
+        repo.saveHolding(h, null, null);
+        repo.saveTxn(flow(acc, h.id, TxType.INVEST, 8_000, "2026-01-10"));
+        repo.addValuation(h.id, LocalDate.parse("2026-02-01"), 8_000 * R, null);
+        Txn part = flow(acc, h.id, TxType.REDEEM, 8_000, "2026-06-01");
+        repo.saveTxn(part, Repository.AfterWithdrawal.partial(null));
+        assertTrue(stats(h.id).unknown);
+        assertEquals(0, total(acc));                                     // cash: −8,000 + 8,000, once
+
+        backupAndRestore();
+        assertTrue(stats(h.id).unknown);                                 // the marker is kept
+
+        repo.deleteTxn(part.id);                                         // undo
+        Snapshot.HoldingStats hs = stats(h.id);
+        assertTrue(!hs.unknown);
+        assertEquals(8_000 * R, hs.value);
+        assertEquals(1, db.dao().valuations().size());
     }
 }

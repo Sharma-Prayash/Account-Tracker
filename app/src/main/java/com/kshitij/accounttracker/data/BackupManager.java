@@ -48,7 +48,8 @@ import java.util.Set;
  */
 public final class BackupManager {
     /** v3 adds valuations, rollover start, account.closedOn, txn occurrence/cycle/flags. v1–v2 still restore. */
-    public static final int FORMAT = 3;
+    /** 4 adds txn.daySeq (R17). Older apps refuse a newer format instead of losing the order. */
+    public static final int FORMAT = 4;
     private static final long MAX_ABS_AMOUNT = TxnValidator.MAX_ABS_AMOUNT;
     // The same limits the app enforces when you type (TxnValidator): nothing is ever shortened here.
     private static final int MAX_TEXT = TxnValidator.MAX_NOTE;
@@ -282,6 +283,7 @@ public final class BackupManager {
             o.put("occurrenceDate", day(t.occurrenceDate));
             o.put("cycleEnd", day(t.cycleEnd));
             o.put("flags", t.flags);
+            o.put("daySeq", t.daySeq);
             arr.put(o);
         }
         root.put("txns", arr);
@@ -396,6 +398,13 @@ public final class BackupManager {
                 review.add(rep.flaggedFuture + " entries are dated after today. They count only from their date and "
                         + "are marked for review.");
             }
+        }
+        // R17/R18: before/after answers from schema-4 test builds become explicit same-day positions,
+        // marked for review (no-op for anything this version exported).
+        int orders = DataUpgrade.convertLegacyOrder(p.txns, p.valuations);
+        if (orders > 0) {
+            review.add(orders + " investment day(s) had an older before/after answer. They were turned into an explicit "
+                    + "order and marked for review: check the order of that day's entries.");
         }
         validate(p, review);
         Staged out = new Staged(p, format, summarize(p));
@@ -711,6 +720,7 @@ public final class BackupManager {
                 t.occurrenceDate = optDate(o, "occurrenceDate");
                 t.cycleEnd = optDate(o, "cycleEnd");
                 t.flags = o.optInt("flags");
+                t.daySeq = Math.max(0, o.optLong("daySeq"));
             }
             p.txns.add(t);
         }

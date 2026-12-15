@@ -16,7 +16,6 @@ import com.kshitij.accounttracker.data.entity.Category;
 import com.kshitij.accounttracker.data.entity.Holding;
 import com.kshitij.accounttracker.data.entity.Loan;
 import com.kshitij.accounttracker.data.entity.Txn;
-import com.kshitij.accounttracker.data.entity.Valuation;
 import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.domain.Fund;
 import com.kshitij.accounttracker.domain.Money;
@@ -472,25 +471,14 @@ public class EditTransactionActivity extends ScrollActivity {
     }
 
     private void persist(Txn t) {
-        boolean flow = (t.type == TxType.INVEST || t.type == TxType.REDEEM) && t.holdingId != null;
-        boolean moved = flowMoved(t);
-        // R16: a before/after answer belongs to the day and investment it was given for.
-        if (moved) t.flags &= ~Txn.ORDER_FLAGS;
+        t.flags &= ~Txn.ORDER_FLAGS; // legacy answers are never written again (R17)
         // R10: a withdrawal from an investment asks what's left, so its value is never guessed by
         // subtracting the withdrawal from an older value (which a gain in between makes negative).
         if (t.type == TxType.REDEEM && t.holdingId != null && withdrawalChanged(t)) {
             askWhatsLeft(t);
             return;
         }
-        // R16: on a day with a withdrawal whose remainder was entered, ask where this one falls.
-        if (flow && moved) {
-            Valuation linked = sameDayWithdrawalValue(t);
-            if (linked != null) {
-                askOrder(t, linked);
-                return;
-            }
-        }
-        persist(t, null);
+        place(t, null);
     }
 
     /** New, or moved to another day / investment / kind. */
@@ -499,77 +487,74 @@ public class EditTransactionActivity extends ScrollActivity {
         return txn.type != t.type || !txn.date.equals(t.date) || txn.holdingId == null || !txn.holdingId.equals(t.holdingId);
     }
 
-    /** A value entered with ANOTHER withdrawal from this investment on the same day, or null. */
-    private Valuation sameDayWithdrawalValue(Txn t) {
-        if (snap == null) return null;
-        Valuation found = null;
-        for (Valuation v : snap.valuationsOf(t.holdingId)) {
-            if (v.txnId != null && v.txnId != t.id && v.date.equals(t.date)) found = v;
-        }
-        return found;
-    }
-
-    private Txn txnById(long id) {
-        if (snap == null) return null;
-        for (Txn x : snap.txns) if (x.id == id) return x;
-        return null;
-    }
-
-    /** How many other entries this investment has on the withdrawal's day. */
-    private int sameDayOtherFlows(Txn t) {
-        if (snap == null) return 0;
-        int n = 0;
+    /** This investment's OTHER entries on {@code t}'s day, in their effective order. */
+    private List<Txn> sameDayOthers(Txn t) {
+        List<Txn> out = new java.util.ArrayList<>();
+        if (snap == null || !t.isInvestmentFlow()) return out;
         for (Txn x : snap.txns) {
-            if (x.id != t.id && x.holdingId != null && x.holdingId.equals(t.holdingId) && x.date.equals(t.date)
-                    && (x.type == TxType.INVEST || x.type == TxType.REDEEM)) n++;
+            if (x.id != t.id && x.isInvestmentFlow() && x.holdingId.equals(t.holdingId) && x.date.equals(t.date)) out.add(x);
         }
-        return n;
+        out.sort(Txn.DAY_ORDER);
+        return out;
     }
 
-    private void askOrder(Txn t, Valuation linked) {
-        Txn wd = txnById(linked.txnId);
-        String what = wd == null ? "a withdrawal" : "a withdrawal of " + Money.format(wd.amount);
-        new SecureDialogBuilder(this)
-                .setTitle("Before or after the withdrawal?")
-                .setMessage("On " + Ui.date(t.date) + " you also recorded " + what + " from " + holdingName(t.holdingId)
-                        + ", with what was left right after it.\n\nDid this " + (t.type == TxType.INVEST ? "investment" : "withdrawal")
-                        + " happen before or after that?\n\nBefore: it's already included in what was left.\nAfter: it's "
-                        + "added on top of it.")
-                .setPositiveButton("After", (d, b) -> {
-                    t.flags = (t.flags & ~Txn.ORDER_FLAGS) | Txn.FLAG_AFTER_SAME_DAY_VALUE;
-                    persist(t, null);
-                })
-                .setNegativeButton("Before", (d, b) -> {
-                    t.flags = (t.flags & ~Txn.ORDER_FLAGS) | Txn.FLAG_BEFORE_SAME_DAY_VALUE;
-                    persist(t, null);
-                })
-                .setNeutralButton("Cancel", null)
-                .show();
+    private String flowLabel(int n, Txn x) {
+        String what = x.type == TxType.INVEST ? "Added " : "Withdrew ";
+        String extra = x.note != null && !x.note.isEmpty() ? " · " + (x.note.length() > 24 ? x.note.substring(0, 24) + "…" : x.note)
+                : (snap != null ? " · " + snap.accountName(x.accountId) : "");
+        return "#" + n + " " + what + Money.format(x.amount) + extra;
     }
 
-    /** R16: with other entries that day, ask whether they came before or after this withdrawal. */
-    private void finishWithdrawal(Txn t, Repository.AfterWithdrawal after) {
-        int others = sameDayOtherFlows(t);
-        if (others == 0) {
-            persist(t, after);
+    /**
+     * R17: an investment entry on a day with other entries for the same investment. The screen
+     * lists them in order and you put this one first, between any two, or last. The choice is
+     * saved with the entry (and checked against the list again when saving).
+     */
+    private void place(Txn t, Repository.AfterWithdrawal after) {
+        if (!t.isInvestmentFlow()) {
+            persist(t, after, null);
             return;
         }
-        new SecureDialogBuilder(this)
-                .setTitle("The other " + (others == 1 ? "entry" : "entries") + " that day")
-                .setMessage(holdingName(t.holdingId) + " has " + others + " other " + (others == 1 ? "entry" : "entries")
-                        + " on " + Ui.date(t.date) + ". Did " + (others == 1 ? "it" : "they") + " happen before or after this "
-                        + "withdrawal?\n\nBefore: already included in what's left.\nAfter: added on top of it.")
-                .setPositiveButton("After", (d, b) -> persist(t, after.withOthersBefore(false)))
-                .setNegativeButton("Before", (d, b) -> persist(t, after.withOthersBefore(true)))
-                .setNeutralButton("Cancel", null)
-                .show();
+        List<Txn> others = sameDayOthers(t);
+        if (others.isEmpty()) {
+            // Still checked when saving: if an entry appeared that day meanwhile, you're asked.
+            boolean keep = editing && !flowMoved(t) && after == null;
+            persist(t, after, keep ? null : new Repository.Placement(new java.util.ArrayList<Long>(), 0));
+            return;
+        }
+        // Whenever the day has other entries for this investment: new, moved or just edited (so an
+        // existing entry's order can always be corrected, which decides values under R19).
+        int n = others.size();
+        CharSequence[] items = new CharSequence[n + 1];
+        for (int i = 0; i <= n; i++) {
+            if (i == 0) items[i] = "First, before " + flowLabel(1, others.get(0));
+            else if (i == n) items[i] = "Last, after " + flowLabel(n, others.get(n - 1));
+            else items[i] = "Between " + flowLabel(i, others.get(i - 1)) + " and " + flowLabel(i + 1, others.get(i));
+        }
+        List<Long> ids = new java.util.ArrayList<>();
+        for (Txn x : others) ids.add(x.id);
+        String what = t.type == TxType.INVEST ? "this addition" : "this withdrawal";
+        Ui.pick(this, "When did " + what + " (" + Money.format(t.amount) + ") happen on " + Ui.shortDate(t.date) + "?",
+                items, w -> persist(t, after, new Repository.Placement(ids, w)));
     }
 
-    private void persist(Txn t, Repository.AfterWithdrawal after) {
+    private void persist(Txn t, Repository.AfterWithdrawal after, Repository.Placement place) {
         save(() -> {
-            Repository.of(getApplicationContext()).saveTxn(t, after);
+            Repository.of(getApplicationContext()).saveTxn(t, after, place);
             return null;
-        }, true, this::showProblem);
+        }, true, e -> {
+            if (e instanceof TxnValidator.Problem && TxnValidator.Problem.ORDER.equals(((TxnValidator.Problem) e).field)) {
+                // The day's entries changed: read them again and ask again with the current list.
+                Ui.toast(this, String.valueOf(e.getMessage()));
+                Context app = getApplicationContext();
+                Bg.run(this, () -> Snapshot.load(app), s -> {
+                    snap = s;
+                    place(t, after);
+                }, this::showProblem);
+            } else {
+                showProblem(e);
+            }
+        });
     }
 
     /** New, or its amount / date / investment changed (otherwise the value entered with it stays). */
@@ -591,7 +576,7 @@ public class EditTransactionActivity extends ScrollActivity {
                         + "Everything: nothing is left right after it, and the gain is what you got out minus what you put "
                         + "in. Money added later (even the same day) counts on top. Earlier values stay in its history.\n\n"
                         + "Only part: you can enter what's left, or say you don't know.")
-                .setPositiveButton("Everything", (d, w) -> finishWithdrawal(t, Repository.AfterWithdrawal.all()))
+                .setPositiveButton("Everything", (d, w) -> place(t, Repository.AfterWithdrawal.all()))
                 .setNegativeButton("Only part", (d, w) -> askRemaining(t))
                 .setNeutralButton("Cancel", null)
                 .show();
@@ -612,14 +597,14 @@ public class EditTransactionActivity extends ScrollActivity {
                 .setTitle("What's left?")
                 .setView(box)
                 .setPositiveButton("Save", null)
-                .setNegativeButton("I don't know", (d, w) -> finishWithdrawal(t, Repository.AfterWithdrawal.partial(null)))
+                .setNegativeButton("I don't know", (d, w) -> place(t, Repository.AfterWithdrawal.partial(null)))
                 .setNeutralButton("Cancel", null)
                 .create();
         dlg.setOnShowListener(x -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             Long amt = left.amount();
             if (amt == null) return;
             dlg.dismiss();
-            finishWithdrawal(t, Repository.AfterWithdrawal.partial(amt));
+            place(t, Repository.AfterWithdrawal.partial(amt));
         }));
         dlg.show();
     }

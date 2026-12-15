@@ -113,20 +113,23 @@ public class ReviewR13R16Test {
         assertEquals(2_000 * R, r.gain());
     }
 
-    /** Entered out of order (the reinvestment first), with the order answered explicitly. */
+    /** Entered out of order (the reinvestment first), with the positions chosen explicitly. */
     @Test
     public void explicitAnswerBeatsEntryOrder() {
         Txn reinvest = flow(2, TxType.INVEST, 3_000, "2026-06-01");
-        reinvest.flags = Txn.FLAG_AFTER_SAME_DAY_VALUE;
-        List<Txn> flows = Arrays.asList(flow(1, TxType.INVEST, 8_000, "2026-01-01"), reinvest,
-                flow(3, TxType.REDEEM, 10_000, "2026-06-01"));
+        reinvest.daySeq = 2;                                   // placed after the exit
+        Txn exit = flow(3, TxType.REDEEM, 10_000, "2026-06-01");
+        exit.daySeq = 1;
+        List<Txn> flows = Arrays.asList(flow(1, TxType.INVEST, 8_000, "2026-01-01"), reinvest, exit);
         HoldingValue.Result r = value(flows, Collections.singletonList(linked(1, "2026-06-01", 0, 3)));
         assertEquals(3_000 * R, r.value);
         // And the other way round: entered after, but it happened before the exit.
         Txn before = flow(4, TxType.INVEST, 3_000, "2026-06-01");
-        before.flags = Txn.FLAG_BEFORE_SAME_DAY_VALUE;
-        HoldingValue.Result r2 = value(Arrays.asList(flow(1, TxType.INVEST, 8_000, "2026-01-01"),
-                flow(3, TxType.REDEEM, 13_000, "2026-06-01"), before), Collections.singletonList(linked(1, "2026-06-01", 0, 3)));
+        before.daySeq = 1;                                     // placed before the exit
+        Txn exit2 = flow(3, TxType.REDEEM, 13_000, "2026-06-01");
+        exit2.daySeq = 2;
+        HoldingValue.Result r2 = value(Arrays.asList(flow(1, TxType.INVEST, 8_000, "2026-01-01"), exit2, before),
+                Collections.singletonList(linked(1, "2026-06-01", 0, 3)));
         assertEquals(0, r2.value);
     }
 
@@ -163,12 +166,13 @@ public class ReviewR13R16Test {
         assertEquals(500 * R, value(flows, Arrays.asList(morning, exit, evening)).value);
     }
 
-    /** Two withdrawals with values on one day follow the stored before/after answer, not entry order. */
+    /** Two withdrawals with values on one day follow their stored positions, not entry order. */
     @Test
     public void twoSameDayWithdrawalsFollowTheAnswer() {
         Txn a = flow(10, TxType.REDEEM, 12_500, "2026-06-01"); // entered first, but happened last
-        a.flags = Txn.FLAG_AFTER_SAME_DAY_VALUE;                // answered when B was saved
+        a.daySeq = 2;                                           // its stored position
         Txn b = flow(11, TxType.REDEEM, 1_000, "2026-06-01");
+        b.daySeq = 1;
         List<Txn> flows = Arrays.asList(flow(1, TxType.INVEST, 8_000, "2026-01-01"), a, b);
         List<HoldingValue.Mark> marks = Arrays.asList(linked(1, "2026-06-01", 0, 10), linked(2, "2026-06-01", 12_000, 11));
         HoldingValue.Result r = value(flows, marks);

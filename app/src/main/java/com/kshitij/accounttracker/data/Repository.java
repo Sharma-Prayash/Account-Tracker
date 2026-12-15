@@ -479,38 +479,50 @@ public final class Repository {
     public static final class AfterWithdrawal {
         /** What's left right after the withdrawal; null = you don't know it (R15). */
         public final Long remaining;
-        /**
-         * R16: whether this investment's OTHER entries on the same day happened before this
-         * withdrawal (true) or after it (false); null = there are none, or keep their order.
-         */
-        public final Boolean othersBefore;
 
-        private AfterWithdrawal(Long remaining, Boolean othersBefore) {
+        private AfterWithdrawal(Long remaining) {
             this.remaining = remaining;
-            this.othersBefore = othersBefore;
         }
 
         /** Everything was withdrawn: nothing remains. */
         public static AfterWithdrawal all() {
-            return new AfterWithdrawal(0L, null);
+            return new AfterWithdrawal(0L);
         }
 
         /** Part was withdrawn; {@code remainingValue} is what's left, or null if unknown. */
         public static AfterWithdrawal partial(Long remainingValue) {
-            return new AfterWithdrawal(remainingValue, null);
+            return new AfterWithdrawal(remainingValue);
         }
+    }
 
-        public AfterWithdrawal withOthersBefore(Boolean before) {
-            return new AfterWithdrawal(remaining, before);
+    /**
+     * R17: where an investment entry goes among the same investment's OTHER entries that day,
+     * as the screen showed them ({@link Txn#DAY_ORDER}).
+     */
+    public static final class Placement {
+        /** The other entries' ids, in the order shown; checked again when saving (stale = refused). */
+        final List<Long> others;
+        /** 0 = before all of them, {@code others.size()} = after all of them. */
+        final int position;
+
+        public Placement(List<Long> othersInOrder, int position) {
+            this.others = new ArrayList<>(othersInOrder);
+            this.position = position;
         }
+    }
+
+    public List<RolloverPlanner.Change> saveTxn(Txn t, AfterWithdrawal after) {
+        return saveTxn(t, after, null);
     }
 
     /**
      * @param after for a withdrawal from an investment: what's left after it (replaces any value
      *              entered with it before); null keeps the value already entered with it, which
      *              then follows the entry's date.
+     * @param place for an investment entry: its position among that day's other entries; null =
+     *              keep its position (an unchanged day), or last (new, or moved to another day)
      */
-    public List<RolloverPlanner.Change> saveTxn(Txn t, AfterWithdrawal after) {
+    public List<RolloverPlanner.Change> saveTxn(Txn t, AfterWithdrawal after, Placement place) {
         if (after != null && after.remaining != null) {
             if (after.remaining < 0) throw new Problem(Problem.AMOUNT, "What's left can't be negative");
             if (after.remaining > TxnValidator.MAX_ABS_AMOUNT) throw new Problem(Problem.AMOUNT, "Amount is too large");
@@ -522,8 +534,10 @@ public final class Repository {
                 if (t.id != 0 && before == null) throw new Problem(Problem.ENTRY, "This entry no longer exists.");
                 if (before != null && before.isRollover()) throw new Problem(Problem.ENTRY, ROLLOVER_READ_ONLY);
                 keepSystemFields(before, t);
-                t.flags &= ~(Txn.FLAG_UNVERIFIED | Txn.REVIEW_FLAGS);
+                t.flags &= ~(Txn.FLAG_UNVERIFIED | Txn.REVIEW_FLAGS | Txn.ORDER_FLAGS);
                 validate(before, t);
+                // R17/R18: only this entry moves; every other pair keeps its order. Same transaction.
+                List<Txn> renumbered = placeInDay(before, t, place);
                 if (before == null) {
                     t.createdAt = AppClock.nowMillis();
                     // Keep the new id: a repeated save then updates instead of inserting a duplicate.
@@ -531,6 +545,7 @@ public final class Repository {
                 } else {
                     dao.update(t);
                 }
+                for (Txn o : renumbered) dao.update(o); // position only: no amount, date or balance change
                 syncValueAfterWithdrawal(t, after);
                 LocalDate earliest = before == null || t.date.isBefore(before.date) ? t.date : before.date;
                 return repair(earliest);
@@ -553,6 +568,57 @@ public final class Repository {
             dao.delete(before);
             return repair(before.date);
         });
+    }
+
+    /**
+     * Gives an investment entry its position within its day (R17/R18) and renumbers that day's
+     * entries 1…n in the resulting order: the others keep their relative order (no surviving pair
+     * is ever reversed), only {@code t} is inserted or moved. In-transaction; writes nothing itself.
+     *
+     * @return the other entries whose position number changed (to be updated with {@code t})
+     * @throws Problem if {@code place} was chosen from a list that has changed since
+     */
+    private List<Txn> placeInDay(Txn before, Txn t, Placement place) {
+        if (!t.isInvestmentFlow()) {
+            t.daySeq = 0;
+            return Collections.emptyList();
+        }
+        boolean sameDay = before != null && before.isInvestmentFlow()
+                && before.holdingId.equals(t.holdingId) && before.date.equals(t.date);
+        List<Txn> others = new ArrayList<>();
+        for (Txn o : dao.holdingFlowsOn(t.holdingId, t.date)) if (o.id != t.id) others.add(o);
+        others.sort(Txn.DAY_ORDER);
+        int pos;
+        if (place != null) {
+            List<Long> ids = new ArrayList<>();
+            for (Txn o : others) ids.add(o.id);
+            if (!ids.equals(place.others) || place.position < 0 || place.position > others.size()) {
+                throw new Problem(Problem.ORDER, "This investment's other entries on that day changed since you chose the "
+                        + "order. Nothing was saved. Choose the order again.");
+            }
+            pos = place.position;
+        } else if (sameDay) {
+            // Unchanged day: keep its place.
+            Txn self = before.copy();
+            pos = 0;
+            for (Txn o : others) if (Txn.DAY_ORDER.compare(o, self) < 0) pos++;
+        } else {
+            pos = others.size(); // new, or moved here: last (the editor asks when it matters)
+        }
+        List<Txn> ordered = new ArrayList<>(others);
+        ordered.add(pos, t);
+        List<Txn> changed = new ArrayList<>();
+        long seq = 1;
+        for (Txn x : ordered) {
+            long s = seq++;
+            if (x == t) {
+                t.daySeq = s;
+            } else if (x.daySeq != s) {
+                x.daySeq = s;
+                changed.add(x);
+            }
+        }
+        return changed;
     }
 
     /** Keeps the value entered with a withdrawal (R10) in step with the entry. In-transaction. */
@@ -589,17 +655,6 @@ public final class Repository {
         }
         v.createdAt = AppClock.nowMillis();
         dao.insert(v);
-        // R16: the order of this investment's other entries that day, relative to this withdrawal.
-        if (after.othersBefore != null) {
-            int flag = after.othersBefore ? Txn.FLAG_BEFORE_SAME_DAY_VALUE : Txn.FLAG_AFTER_SAME_DAY_VALUE;
-            for (Txn o : dao.holdingFlowsOn(t.holdingId, t.date)) {
-                if (o.id == t.id) continue;
-                int flags = (o.flags & ~Txn.ORDER_FLAGS) | flag;
-                if (flags == o.flags) continue;
-                o.flags = flags; // order only: no amount, date or balance changes
-                dao.update(o);
-            }
-        }
     }
 
     /** "Yes, that happened": clears the unverified / review marks. */
@@ -1188,6 +1243,12 @@ public final class Repository {
                 break;
         }
         validate(null, t);
+        if (t.isInvestmentFlow()) {
+            // Last among that investment's entries that day (R17).
+            long max = 0;
+            for (Txn o : dao.holdingFlowsOn(t.holdingId, t.date)) max = Math.max(max, o.daySeq);
+            t.daySeq = max + 1;
+        }
         long id = dao.insertIgnore(t);
         if (id == -1) return null;
         t.id = id;

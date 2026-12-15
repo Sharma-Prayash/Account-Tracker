@@ -18,9 +18,11 @@ investment, schedule and setting. Then, once, inside a single all-or-nothing ste
 
 No amount is changed and nothing is deleted.
 
-**Already tried an earlier v0.3 test build?** That's fine. The database now upgrades to schema 4 from
-v0.1, v0.2, or either earlier v0.3 build (with or without the three columns added later). Only
-missing columns are added, and anything already stored in them is kept.
+**Already tried an earlier v0.3 test build?** That's fine. The database now upgrades to schema 5 from
+v0.1, v0.2, or any earlier v0.3 test build. Only missing columns are added, and anything already
+stored in them is kept. Older test builds stored the same-day order of investment entries as
+"before / after" answers. Those are turned into an explicit order once, and the entries are listed
+under *Entries to review after the update*.
 
 To make sure of that:
 1. **Take an encrypted backup first** (Settings → Create encrypted backup). It's your safety net.
@@ -40,13 +42,21 @@ To make sure of that:
   stays (§4). Only an unused account can be deleted.
 * **Investment values are dated** and kept apart from the money you put in. Correcting an old
   purchase changes the cost, never the value you entered (§8).
+* **Withdrawals ask what's left** (everything, an amount, or "I don't know"). An investment whose
+  value can't be worked out shows **Value unknown** and is left out of totals, never shown as a
+  wrong number (§8).
+* **Several investment entries on one day** keep the order you choose (§8).
+* **Only salary that has arrived moves a cycle.** A planned salary shows in forecasts only (§1).
+* **Corrections are never lost.** If a fix to an old cycle's move to Savings is blocked by a closed
+  account, it's kept and applied when you reopen that account (§4, §7).
 * **Editing an old entry fixes the end-of-cycle move.** If the entry is in a finished cycle, you see
   the correction to the amount moved to Savings first, then confirm (§7).
 * **Backups are checked before they count.** Each file is decrypted and re-read before it's kept.
   Optional automatic backups go to a folder you choose, keeping several dated copies. A restore is
   fully checked first and reports problems clearly (§15).
-* **Automatic schedules are marked "unverified"** until you confirm them. Optional reminders show
-  no names or amounts (§9).
+* **Automatic schedules are marked "unverified"** until you confirm them. A confirmation for a
+  schedule that changed or moved on meanwhile saves nothing and says so. Optional reminders show no
+  names or amounts (§9).
 * **Privacy mode** hides amounts and charts. Backup, restore, CSV export and erase now ask for your
   PIN, and there's a security log (§14).
 * The Transactions tab loads entries a page at a time, with new *Planned* and *To check* filters (§12).
@@ -357,48 +367,73 @@ The **Invest tab** shows:
 **Investment page:** *Add money*, *Withdraw / redeem*, *Update current value*, *Set up SIP / RD
 instalment*, *Edit details*, and the full history.
 
-> **How value works (v0.3):** the **cost** and the **value** are kept apart.
-> * **Cost** = invested before the app + every *Invest* − every *Withdraw*. Editing or deleting
->   one of those changes the cost only.
-> * **Value** = the latest value you entered (*Update current value*, with its date). It covers
->   everything added or withdrawn on or before that date. Money added or withdrawn **after** it is
->   shown on top as an **estimate**, until you enter a newer value.
-> * With no value entered, it's shown at cost (or the interest estimate for RD/FD/PPF).
->
-> Example: invest ₹10,000, then enter a value of ₹14,000. If you later correct the purchase to
-> ₹9,000, the value stays ₹14,000, the cost becomes ₹9,000 and the gain is ₹5,000.
->
-> The page lists the **Value history**; tap one to delete it. *Stop tracking value* removes them all.
-> Values from v0.2 were carried over. If money moved after a value was typed in, it's shown as
-> *"carried over (exact date unknown)"*. A carried-over **negative** value is kept exactly as it was
-> and flagged on the Dashboard: enter the real value to fix it.
+### How value works
+The **cost** and the **value** of an investment are kept apart.
 
-**Withdrawing (v0.3):** *Withdraw / redeem* asks **"Did you withdraw everything?"**
-* **Everything**: the value becomes ₹0 from that day, and the gain is what you got out minus what
-  you put in. Example: you invested ₹8,000, the last value entered was ₹8,000, and you redeem
-  everything for ₹10,000. The value is ₹0 and the gain is ₹2,000. If you had invested ₹6,000, the
-  gain would be ₹4,000. Earlier values stay in the history.
-* **Only part**: enter what's left right after it, or tap *I don't know*.
-  * With *I don't know*, it's kept as **Value unknown**, never as ₹0. If you entered a value
-    earlier, the app estimates from that, as long as the estimate isn't below zero. Otherwise it's
-    left out of totals with no gain shown, until you enter a value with *Update current value*.
-* What you enter is saved as the value **right after the withdrawal**, tied to it. Deleting the
-  withdrawal removes it again; editing the withdrawal's date moves it.
-* **Several entries for the same investment on the same day:**
-  * A value you enter with *Update current value* is the value at the **end** of its day, so it
-    includes everything that day.
-  * A value entered with a withdrawal is the value right after **that** withdrawal. A purchase
-    after it that day is added on top. Example: you sell everything for ₹10,000 (cost ₹8,000) and
-    buy ₹3,000 back that afternoon. The value is ₹3,000 and the gain is ₹2,000.
-  * When the order matters, the app asks: **"Before or after the withdrawal?"** The answer is
-    stored with the entries, so editing, undoing or restoring keeps the same order. Without an
-    answer, the order you entered them is used.
-* **Value unknown:** shown when you said you don't know what's left and there's no sound
-  estimate. It's also shown when more was withdrawn since the last value than that value (it
-  grew by an amount the app can't know). Either way it's never shown as a negative number or
-  silently as ₹0.
-  * It's left out of the portfolio total and net worth, and both say they're incomplete.
-  * The Dashboard asks you to enter what's left.
+* **Cost** = invested before the app + every *Add money* − every *Withdraw*. Editing or deleting one
+  of those changes the cost (and the cash in your account), never a value you entered.
+* **Value** comes from the values you enter, plus the money added or withdrawn since:
+  * **Update current value** (with its date) is the value at the **end of that day**. It includes
+    everything that happened that day.
+  * Money added or withdrawn **after** the latest value is added on top and labelled an
+    **estimate**, until you enter a newer value.
+  * With no value entered, the investment is shown at cost, or at the interest estimate for
+    RD/FD/PPF.
+* **Gain** = value + withdrawn − invested.
+
+Example: invest ₹10,000, then enter a value of ₹14,000. If you later correct the purchase to
+₹9,000, the value stays ₹14,000, the cost becomes ₹9,000 and the gain is ₹5,000.
+
+The investment page lists the **Value history**; tap a value to delete it. *Stop tracking value*
+removes them all. Values from v0.2 were carried over; if money moved after a value was typed in, it
+shows as *"carried over (exact date unknown)"*. A carried-over **negative** value is kept as it was
+and flagged on the Dashboard: enter the real value to fix it.
+
+### Withdrawing
+*Withdraw / redeem* asks **"Did you withdraw everything?"** Your answer is saved as the value
+**right after that withdrawal**, tied to it:
+
+| You choose | Value after the withdrawal | Example (cost ₹8,000, last value ₹8,000) |
+|---|---|---|
+| **Everything** | ₹0, confirmed | Withdraw ₹10,000 → value ₹0, gain ₹2,000 (₹4,000 if the cost had been ₹6,000) |
+| **Only part**, and enter what's left | What you entered | Withdraw ₹8,000, ₹7,000 left → value ₹7,000 |
+| **Only part → I don't know** | An estimate from your last value, **only if it stays above ₹0**; otherwise **Value unknown** | Withdraw ₹6,000 → ₹2,000 (estimate). Withdraw ₹8,000 or ₹10,000 → *Value unknown* (part is left, so ₹0 or less can't be right) |
+
+* Deleting the withdrawal (undo) removes the value saved with it, so the investment goes back to
+  exactly what it was. Editing the withdrawal's date moves that value with it.
+* Earlier values always stay in the history.
+
+### Several entries on the same day
+When you add, withdraw, move or edit an entry on a day that already has entries for that
+investment, the app lists them in order (*"#1 Added ₹1,000 · SBI, #2 Withdrew ₹10,000 · …"*) and
+asks where this one goes: **first**, **between** any two, or **last**.
+
+* Example: +₹1,000 at 10 AM, everything withdrawn at noon, +₹3,000 at 3 PM, even if you enter the
+  withdrawal last. Put it between #1 and #2: the value is ₹3,000 and the gain ₹1,000.
+* Only that entry moves; every other entry keeps its place. Deleting one changes nobody else's
+  place.
+* The order is saved with the entries and kept through restarts and restores. If the day's
+  entries changed while you were choosing, nothing is saved and you're asked again with the
+  current list.
+* A value entered with **Update current value** is the end-of-day value, so it comes after all of
+  them. The exception: if you entered it *before* recording a same-day withdrawal's value, it
+  describes the position before that withdrawal.
+
+### Value unknown
+An investment shows **Value unknown** when the app can't work out what's left:
+* you withdrew part of it, said *I don't know*, and there's no estimate above zero; or
+* more was withdrawn since your last value than that value was worth: it must have grown by an
+  amount the app can't know.
+
+While the value is unknown:
+* It's **never shown as a number**: not negative, and not silently ₹0. **No gain** is shown for it.
+* It's **left out** of the portfolio total and net worth, and both say they're incomplete.
+* The Dashboard asks you to enter its value.
+* Money you add or withdraw later is still recorded as cash and cost, but **can't make the value
+  known again**.
+
+Only a new value makes it known again: *Update current value*, or a later withdrawal where you say
+what's left (including *Everything*).
 
 ---
 
@@ -703,6 +738,10 @@ The new cycle starts on 5 Dec with the next salary.
   with **bank/UPI SMS parsing**.
 * **One currency.** You can change the symbol, but there's no conversion between currencies.
 * **Investment values are manual.** No live NAV or stock prices (that would need the internet).
+* **No units or prices per investment.** The app tracks money in, money out and the values you
+  enter, not units. So after a partial withdrawal it can't work out what's left by itself: enter
+  it, or it shows *Value unknown*. The order of same-day entries is the order you choose, not a
+  clock time.
 * **Schedules are recorded only inside the unlocked app.** Optional reminders (§9) just nudge you.
   There are no widgets.
 * **Automatic backups run after an unlock**, not in the background while the phone is locked.
@@ -715,10 +754,12 @@ The new cycle starts on 5 Dec with the next salary.
 * **Loan interest is simple interest.** There's no compounding.
 * **The RD/FD maturity is an estimate.** Banks round per quarter and deduct TDS.
 * **Biometric unlock gates the app UI.** It doesn't separately encrypt the database key (planned hardening).
-* **v0.3 hasn't been compiled or run yet.** It was written and checked by reading only. The first
-  build in Android Studio is the first compile. Unit tests (`testDebugUnitTest`) and device tests
-  (`connectedDebugAndroidTest`, **on an emulator, never your own phone**) were written for the new
-  rules, but haven't run yet.
+* **v0.3 hasn't been compiled or run yet.** It was written and checked by reading only, through
+  several rounds of review fixes. The first build in Android Studio is the first compile.
+  * Unit tests (`testDebugUnitTest`) and device tests (`connectedDebugAndroidTest`) were written
+    for every rule. They haven't run yet.
+  * Run the device tests **on an emulator, never your own phone**.
+  * After the first build, keep the generated database schema file `app/schemas/.../5.json`.
 
 ---
 
@@ -804,7 +845,10 @@ Please try these and note anything that crashes, looks wrong, or feels clumsy:
 - [ ] Open a payment question, edit that schedule's amount in another screen, then answer → nothing saved, asked again with the new amount
 - [ ] While a Savings correction is waiting, change the cycle day → refused, names the account, nothing changed; reopen it → change works
 - [ ] Withdraw part of an investment with no value entered, *I don't know* → "Value unknown", left out of totals; enter a value → back in totals
-- [ ] Sell everything, then add ₹3,000 back the same day (answer *After*) → value ₹3,000, gain unchanged; backup → restore keeps it
+- [ ] Add ₹1,000 and ₹3,000 on one day, then enter a full ₹10,000 withdrawal and place it between them → value ₹3,000, gain ₹1,000; also try first / last and equal amounts
+- [ ] Add a second ₹500 withdrawal (₹2,500 left), then delete it → back to ₹3,000, same order, same bank balance; reopen the app → still so
+- [ ] Withdraw more than the last value, then add money the next day → still "Value unknown"; enter a value → known again
+- [ ] Last value ₹8,000; withdraw ₹8,000 with *Only part → I don't know* → "Value unknown" (not ₹0); with *Everything* → ₹0
 - [ ] Install over an earlier v0.3 test build (if you had one) → data is all there
 
 **Budgets, analytics, data**

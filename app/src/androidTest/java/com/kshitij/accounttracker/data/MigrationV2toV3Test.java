@@ -31,7 +31,7 @@ import java.util.List;
 
 /**
  * A populated v2 database (exactly the schema in app/schemas/…/2.json) is opened by the current
- * app (schema 4): every row and id survives, the new columns start empty, and the one-time data
+ * app (schema 5): every row and id survives, the new columns start empty, and the one-time data
  * upgrade links, flags and carries over without changing any amount. R13: the same for both
  * schema-3 layouts (the first v0.3 build, and the later one with three more columns), keeping
  * any values already in those columns. Uses a separate, unencrypted file, never the app's own
@@ -110,7 +110,7 @@ public class MigrationV2toV3Test {
         AppDatabase db = open();
         AppDatabase.setForTests(db);
         try {
-            List<Txn> rows = db.dao().txns(); // opens the file: runs 2 → 3 → 4
+            List<Txn> rows = db.dao().txns(); // opens the file: runs 2 → 3 → 4 → 5
             assertEquals(0, db.dao().rule(1).revision);              // entity default
             assertNull(db.dao().config());                           // created by DataUpgrade below
             assertEquals(5, rows.size());
@@ -158,7 +158,7 @@ public class MigrationV2toV3Test {
         for (String sql : Migrations.V3_BASE) raw.execSQL(sql);
         raw.execSQL("INSERT INTO finance_config (id,cycleStartDay,salaryDriven,rollover,currency,lastClosedEnd,rolloverFrom,"
                 + "dataVersion,revision,updatedAt) VALUES (1,5,1,'SAVINGS','₹'," + day("2026-12-04") + "," + day("2026-11-04")
-                + "," + DataUpgrade.CURRENT + ",7,0)");
+                + ",3,7,0)"); // data version 3: the v0.3 row upgrade already ran
         raw.execSQL("INSERT INTO valuation (id,holdingId,date,value,unknownDate,flags,note,createdAt) VALUES "
                 + "(1,1," + day("2026-11-01") + ",1400000,0,0,NULL,0)");
         if (withLaterColumns) {
@@ -220,14 +220,53 @@ public class MigrationV2toV3Test {
         }
     }
 
-    // R13: a clean installation creates schema 4 directly.
+    // R17/R18: a schema-4 database (the later layout) gains txn.daySeq = 0, keeping everything else.
+    @Test
+    public void schema4Upgrades() {
+        makeV3(true);
+        SQLiteDatabase raw = SQLiteDatabase.openDatabase(ctx.getDatabasePath(NAME).getPath(), null, SQLiteDatabase.OPEN_READWRITE);
+        raw.setVersion(4);
+        raw.close();
+        for (int pass = 0; pass < 2; pass++) {
+            AppDatabase db = open();
+            try {
+                assertSameData(db);
+                assertEquals(5, db.dao().rule(1).revision);
+                for (Txn t : db.dao().txns()) assertEquals(0, t.daySeq);
+            } finally {
+                db.close();
+            }
+        }
+    }
+
+    // A database at data version 3 runs only the newer data step: nothing is flagged again.
+    @Test
+    public void dataVersion3RunsOnlyTheNewerStep() {
+        makeV3(true);
+        AppDatabase db = open();
+        AppDatabase.setForTests(db);
+        try {
+            FinanceConfig cfg = DataUpgrade.ensure(ctx, db);
+            assertEquals(DataUpgrade.CURRENT, cfg.dataVersion);
+            assertEquals(8, cfg.revision);                               // 7, written once
+            assertFalse(db.dao().txn(13).has(Txn.FLAG_REVIEW_FUTURE));   // the row upgrade didn't re-run
+            assertNull(db.dao().txn(11).cycleEnd);
+            assertEquals(LocalDate.parse("2026-11-30"), cfg.pendingRepairFrom);
+            assertEquals(1, db.dao().valuations().size());               // no value carried twice
+            assertEquals(8, DataUpgrade.ensure(ctx, db).revision);       // second call: nothing
+        } finally {
+            db.close();
+        }
+    }
+
+    // R13: a clean installation creates the current schema directly.
     @Test
     public void cleanInstallCreatesTheCurrentSchema() {
         ctx.deleteDatabase(NAME);
         AppDatabase db = open();
         try {
             assertEquals(0, db.dao().txns().size());
-            assertEquals(4, db.getOpenHelper().getReadableDatabase().getVersion());
+            assertEquals(5, db.getOpenHelper().getReadableDatabase().getVersion());
         } finally {
             db.close();
         }
