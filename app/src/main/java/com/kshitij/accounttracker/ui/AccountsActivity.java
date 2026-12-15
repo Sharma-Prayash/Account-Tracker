@@ -34,12 +34,21 @@ public class AccountsActivity extends ScrollActivity {
         long held = s.ledger.fundTotal(Fund.HELD);
         if (held != 0) Cards.legend(total.body, Palette.TEAL, "Others' money", Money.format(held), 0);
 
+        if (!s.planned.isEmpty()) {
+            Cards.note(total.body, "Balances are as of today. After " + s.planned.size() + " planned "
+                    + (s.planned.size() == 1 ? "entry" : "entries") + ": " + Money.format(s.projected.total()));
+        }
+
         Cards.Card active = Cards.add(content, "Accounts", null, null);
         Cards.Card archived = null;
+        Cards.Card closed = null;
         boolean any = false;
         for (Account a : s.accounts) {
             LinearLayout parent;
-            if (a.archived) {
+            if (a.isClosed()) {
+                if (closed == null) closed = Cards.add(content, "Closed", "History kept, no new entries", null);
+                parent = closed.body;
+            } else if (a.archived) {
                 if (archived == null) archived = Cards.add(content, "Archived", null, null);
                 parent = archived.body;
             } else {
@@ -64,6 +73,6 @@ public class AccountsActivity extends ScrollActivity {
                     parent.getContext().startActivity(i);
                 });
         Ui.icon(r.icon, a.emoji != null ? a.emoji : a.type.emoji, Palette.orDefault(a.color, a.id), true);
-        if (a.archived) r.root.setAlpha(0.6f);
+        if (a.archived || a.isClosed()) r.root.setAlpha(0.6f);
     }
 }

@@ -1,12 +1,15 @@
 package com.kshitij.accounttracker.ui;
 
+import android.content.Context;
 import android.content.Intent;
 
 import androidx.biometric.BiometricManager;
 
+import com.kshitij.accounttracker.data.MaintenanceRunner;
+import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Settings;
 import com.kshitij.accounttracker.data.Snapshot;
-import com.kshitij.accounttracker.domain.Money;
+import com.kshitij.accounttracker.data.entity.FinanceConfig;
 
 /** First-run setup: salary day, rollover rule, currency, biometrics. */
 public class SetupActivity extends ScrollActivity {
@@ -25,7 +28,8 @@ public class SetupActivity extends ScrollActivity {
     @Override
     protected void render(Snapshot s) {
         Settings st = Settings.of(this);
-        day = st.cycleStartDay();
+        FinanceConfig cfg = s.config;
+        day = cfg.cycleStartDay;
         Cards.Card intro = Cards.add(content, "Let's set up your salary cycle", null, null);
         Cards.note(intro.body, "Your spending is tracked from one salary day to the next, separately from savings "
                 + "and investments, even when they all sit in the same bank account.");
@@ -38,14 +42,14 @@ public class SetupActivity extends ScrollActivity {
         f.help("A cycle runs from this day to the day before it next month. Pick 1st if you'd rather track calendar months.");
         Form.Switch early = f.toggleSwitch("Start the cycle on the day salary actually arrives",
                 "If it's credited up to 6 days early or late, the new cycle starts that day.");
-        early.set(st.earlySalary());
+        early.set(cfg.salaryDriven);
 
         Form.Toggle roll = f.toggle("Money left unspent at the end of a cycle", "Move to Savings", "Carry forward");
-        roll.select(Settings.ROLLOVER_CARRY.equals(st.rollover()) ? 1 : 0);
+        roll.select(cfg.sweeps() ? 0 : 1);
 
         f.section("Display");
         Form.Field currency = f.text("Currency symbol");
-        currency.set(st.currency());
+        currency.set(cfg.currency);
 
         Form.Switch bio = null;
         if (BiometricManager.from(this).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
@@ -56,22 +60,28 @@ public class SetupActivity extends ScrollActivity {
         }
         final Form.Switch bioF = bio;
 
+        Context app = getApplicationContext();
         f.button("Continue", true, v -> {
             String cur = currency.text();
             if (cur.isEmpty() || cur.length() > 4) {
                 currency.error("1–4 characters, e.g. ₹");
                 return;
             }
-            st.setCycleStartDay(day);
-            st.setEarlySalary(early.on());
-            st.setRollover(roll.selected() == 1 ? Settings.ROLLOVER_CARRY : Settings.ROLLOVER_SAVINGS);
-            st.setCurrency(cur);
-            Money.setSymbol(cur);
+            boolean salaryDriven = early.on();
+            String rollover = roll.selected() == 1 ? FinanceConfig.ROLLOVER_CARRY : FinanceConfig.ROLLOVER_SAVINGS;
+            int chosenDay = day;
             if (bioF != null) st.setBiometric(bioF.on());
-            st.setLastClosedEnd(null);
-            st.setSetupDone(true);
-            startActivity(new Intent(this, MainActivity.class));
-            finish();
+            Bg.run(this, () -> {
+                Repository repo = Repository.of(app);
+                repo.setCycleSettings(chosenDay, salaryDriven, rollover);
+                repo.setCurrency(cur);
+                MaintenanceRunner.run(app);
+                return true;
+            }, ok -> {
+                st.setSetupDone(true);
+                startActivity(new Intent(this, MainActivity.class));
+                finish();
+            }, e -> Ui.info(this, "Couldn't save", String.valueOf(e.getMessage())));
         });
     }
 

@@ -3,6 +3,7 @@ package com.kshitij.accounttracker.ui;
 import android.text.InputType;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Snapshot;
 import com.kshitij.accounttracker.data.entity.Category;
@@ -79,7 +80,7 @@ public class EditRecurringActivity extends ScrollActivity {
                 if (hold.accountId != null) accountId = hold.accountId;
                 r.name = (hold.type == com.kshitij.accounttracker.domain.HoldingType.RD ? "RD · " : "SIP · ") + hold.name;
             }
-            start = LocalDate.now().plusDays(1);
+            start = AppClock.today().plusDays(1);
         }
         if (s.activeAccounts().isEmpty()) {
             Cards.Card e = Cards.add(content, "Add an account first", null, null);
@@ -152,7 +153,7 @@ public class EditRecurringActivity extends ScrollActivity {
         Form.Field count = f.text("Number of payments left", InputType.TYPE_CLASS_NUMBER);
         Form.Field endF = f.picker("End date", v -> {});
         endF.set(endDate == null ? "" : Ui.date(endDate));
-        endF.edit.setOnClickListener(v -> Ui.pickDate(this, endDate == null ? LocalDate.now().plusYears(1) : endDate, d -> {
+        endF.edit.setOnClickListener(v -> Ui.pickDate(this, endDate == null ? AppClock.today().plusYears(1) : endDate, d -> {
             endDate = d;
             endF.set(Ui.date(d));
         }));
@@ -285,14 +286,15 @@ public class EditRecurringActivity extends ScrollActivity {
                 return;
             }
             LocalDate first = Recurrence.firstDue(start, freq, r.anchorDay);
-            if (!first.isAfter(LocalDate.now())) {
+            if (!first.isAfter(AppClock.today())) {
                 RecurringRule probe = new RecurringRule();
                 probe.nextDue = first;
                 probe.freq = freq;
                 probe.anchorDay = r.anchorDay;
                 probe.endDate = end;
-                probe.remaining = remaining;
-                List<LocalDate> past = Recurrence.dueUpTo(probe, LocalDate.now(), 1200);
+                // "Payments left" counts from the NEXT payment, so it doesn't limit the past ones.
+                probe.remaining = null;
+                List<LocalDate> past = Recurrence.dueUpTo(probe, AppClock.today(), 1200);
                 if (!past.isEmpty()) {
                     askAboutPast(past);
                     return;
@@ -319,24 +321,20 @@ public class EditRecurringActivity extends ScrollActivity {
                         + "(usual when you're just setting things up), start from the next one. Record them only if they're "
                         + "missing from your balances.")
                 .setPositiveButton("Start from next", (d, w) -> persist(true, true))
-                .setNegativeButton("Record them", (d, w) -> {
-                    // "Payments left" counts from the next payment, so the past ones are extra.
-                    if (r.remaining != null) r.remaining = r.remaining + past.size();
-                    persistAndRecordPast();
-                })
+                .setNegativeButton("Record them", (d, w) -> persistAndRecordPast(past.size()))
                 .setNeutralButton("Cancel", null)
                 .show();
     }
 
     /**
-     * "Record them": save the schedule, then post each missed instalment on its own due date,
-     * even for ask-first schedules (which the automatic runner never posts).
+     * "Record them": save the schedule and post each missed instalment on its own due date (even
+     * for ask-first schedules, which the automatic runner never posts), all in ONE transaction
+     * (R11): if anything fails, neither the schedule nor any instalment is kept, and the form is
+     * unchanged, so trying again can't create a second schedule or count the past ones twice.
      */
-    private void persistAndRecordPast() {
+    private void persistAndRecordPast(int pastCount) {
         save(() -> {
-            Repository repo = Repository.of(getApplicationContext());
-            repo.saveRule(r, true);
-            repo.recordDue(r.id, LocalDate.now());
+            Repository.of(getApplicationContext()).createRuleWithPast(r, pastCount, AppClock.today());
             return null;
         }, true);
     }
@@ -345,7 +343,7 @@ public class EditRecurringActivity extends ScrollActivity {
         save(() -> {
             Repository repo = Repository.of(getApplicationContext());
             if (skipPast) {
-                LocalDate today = LocalDate.now();
+                LocalDate today = AppClock.today();
                 LocalDate d = Recurrence.firstDue(r.startDate, r.freq, r.anchorDay);
                 int skipped = 0;
                 while (!d.isAfter(today) && skipped < 1200) {

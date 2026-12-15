@@ -1,10 +1,12 @@
 package com.kshitij.accounttracker.data.entity;
 
 import androidx.annotation.NonNull;
+import androidx.room.ColumnInfo;
 import androidx.room.Entity;
 import androidx.room.Index;
 import androidx.room.PrimaryKey;
 
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.domain.Fund;
 import com.kshitij.accounttracker.domain.TxType;
 
@@ -15,12 +17,34 @@ import java.time.LocalDate;
  * INCOME/REDEEM add to (account, fund); EXPENSE/INVEST subtract; TRANSFER moves from
  * (account, fund) to (toAccount, toFund), which can be the same account to move between funds;
  * ADJUST adds its signed amount.
+ *
+ * <p>An entry dated after today is <i>planned</i>: it is kept and listed, but it changes no
+ * current balance until its date arrives (see {@code Snapshot#ledger}).
  */
 @Entity(tableName = "txn", indices = {
         @Index("date"), @Index("accountId"), @Index("toAccountId"),
         @Index("categoryId"), @Index("holdingId"), @Index("recurringId"),
-        @Index("personId"), @Index("loanId")})
+        @Index("personId"), @Index("loanId"),
+        // v3: one entry per schedule occurrence, whatever date it was actually settled on.
+        @Index(value = {"recurringId", "occurrenceDate"}, unique = true),
+        @Index("cycleEnd")})
 public class Txn {
+    /** Posted automatically by a schedule and not yet confirmed by the user. */
+    public static final int FLAG_UNVERIFIED = 1;
+    /** Was dated in the future when the app was upgraded to v0.3: worth a look. */
+    public static final int FLAG_REVIEW_FUTURE = 2;
+    /** An automatic entry from an older version that the upgrade couldn't classify safely. */
+    public static final int FLAG_REVIEW_LEGACY = 4;
+    public static final int REVIEW_FLAGS = FLAG_REVIEW_FUTURE | FLAG_REVIEW_LEGACY;
+    /**
+     * R16: an investment flow on the same day as a withdrawal that has "what's left" entered with
+     * it, and you said it happened BEFORE that withdrawal (so that value already includes it).
+     */
+    public static final int FLAG_BEFORE_SAME_DAY_VALUE = 8;
+    /** R16: …and you said it happened AFTER that withdrawal (added on top of that value). */
+    public static final int FLAG_AFTER_SAME_DAY_VALUE = 16;
+    public static final int ORDER_FLAGS = FLAG_BEFORE_SAME_DAY_VALUE | FLAG_AFTER_SAME_DAY_VALUE;
+
     @PrimaryKey(autoGenerate = true)
     public long id;
 
@@ -31,7 +55,7 @@ public class Txn {
     public long amount;
 
     @NonNull
-    public LocalDate date = LocalDate.now();
+    public LocalDate date = AppClock.today();
 
     public long accountId;
 
@@ -52,6 +76,25 @@ public class Txn {
     public Long personId;
     /** v2: the loan for LEND / LEND_RETURN entries. */
     public Long loanId;
+    /**
+     * v3: for entries posted by a schedule, the due date this entry settles. {@link #date} is when
+     * it actually happened, so a late payment can never be mistaken for the next occurrence.
+     */
+    public LocalDate occurrenceDate;
+    /** v3: for the automatic end-of-cycle move to Savings, the last day of the cycle it closes. */
+    public LocalDate cycleEnd;
+    /** v3: review flags ({@link #FLAG_UNVERIFIED} …). */
+    @ColumnInfo(defaultValue = "0")
+    public int flags;
+
+    public boolean has(int flag) {
+        return (flags & flag) != 0;
+    }
+
+    /** The automatic end-of-cycle move to Savings. Recalculated by the app, never edited by hand. */
+    public boolean isRollover() {
+        return cycleEnd != null;
+    }
 
     public Txn copy() {
         Txn t = new Txn();
@@ -71,6 +114,9 @@ public class Txn {
         t.createdAt = createdAt;
         t.personId = personId;
         t.loanId = loanId;
+        t.occurrenceDate = occurrenceDate;
+        t.cycleEnd = cycleEnd;
+        t.flags = flags;
         return t;
     }
 }

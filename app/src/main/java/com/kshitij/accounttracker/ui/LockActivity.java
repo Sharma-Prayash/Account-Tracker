@@ -19,6 +19,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.kshitij.accounttracker.App;
 import com.kshitij.accounttracker.R;
 import com.kshitij.accounttracker.data.AppDatabase;
+import com.kshitij.accounttracker.data.AutoBackup;
 import com.kshitij.accounttracker.data.MaintenanceRunner;
 import com.kshitij.accounttracker.data.Settings;
 import com.kshitij.accounttracker.security.DbKeyManager;
@@ -279,11 +280,17 @@ public class LockActivity extends BaseActivity {
         App.lock(this).unlock();
         busy = true;
         message.setText("Opening…");
-        Bg.run(this, () -> {
-            MaintenanceRunner.run(getApplicationContext());
-            return true;
-        }, ok -> {
+        Bg.run(this, () -> MaintenanceRunner.run(getApplicationContext()), res -> {
             busy = false;
+            if (res.failedRules > 0) {
+                Ui.toast(this, res.failedRules + " scheduled payment(s) couldn't be recorded. See Settings → Security log.");
+            } else if (res.rolloverBlocked) {
+                Ui.toast(this, "A Savings correction is waiting because it would change a closed account. It's kept; the Dashboard says which account to reopen.");
+            } else if (res.backlogLeft) {
+                Ui.toast(this, "Many past instalments were recorded; the rest follow on the next unlock.");
+            }
+            // A verified backup, if one is due (runs in the background, never blocks opening).
+            AutoBackup.runIfDue(getApplicationContext());
             proceed();
         }, this::databaseError);
     }

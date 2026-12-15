@@ -58,6 +58,11 @@ public class BarChartView extends View {
     protected void onDraw(Canvas canvas) {
         int n = labels.length;
         if (n == 0) return;
+        if (Money.masked()) {
+            // Privacy mode: bar heights would reveal the hidden amounts.
+            canvas.drawText("Chart hidden", px(4), getHeight() / 2f, axis);
+            return;
+        }
         long max = 1;
         for (int i = 0; i < n; i++) max = Math.max(max, Math.max(sa[i], sb[i]));
         String maxL = Money.compact(max);

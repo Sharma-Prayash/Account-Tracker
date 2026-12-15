@@ -10,8 +10,10 @@ android {
         applicationId = "com.kshitij.accounttracker"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.2.0"
+        // Must only ever go UP: installing over the existing app keeps all data (see USER_MANUAL).
+        versionCode = 3
+        versionName = "0.3.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         javaCompileOptions {
             annotationProcessorOptions {
@@ -60,4 +62,10 @@ dependencies {
     implementation("androidx.sqlite:sqlite:2.6.2")
 
     testImplementation("junit:junit:4.13.2")
+
+    // Device tests (Room integration, v2 → v3 migration): ./gradlew connectedDebugAndroidTest
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

@@ -12,6 +12,9 @@
         tools:node="remove" />
 
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- v0.3, optional: generic due-date reminders (no names or amounts), re-armed after a reboot. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".App"
@@ -53,5 +56,19 @@
         <activity android:name=".ui.PeopleActivity" android:exported="false" />
         <activity android:name=".ui.PersonDetailActivity" android:exported="false" />
         <activity android:name=".ui.EditLoanActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".ui.SecurityLogActivity" android:exported="false" />
+
+        <!-- Fired by our own alarm (explicit PendingIntent), so not exported. -->
+        <receiver
+            android:name=".reminder.ReminderReceiver"
+            android:exported="false" />
+        <!-- BOOT_COMPLETED is a protected system broadcast; the receiver ignores every other action. -->
+        <receiver
+            android:name=".reminder.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

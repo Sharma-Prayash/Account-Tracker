@@ -86,10 +86,11 @@ public class RecurringActivity extends ScrollActivity {
             bar.setPadding(Ui.dp(this, 52), 0, 0, Ui.dp(this, 8));
             bar.addView(small(ScheduleActions.isIncome(r) ? "Credited" : "Deducted", true,
                     () -> ScheduleActions.mark(this, r, this::reload)));
-            bar.addView(small("Skip", false, () -> Bg.run(this, () -> {
-                com.kshitij.accounttracker.data.Repository.of(getApplicationContext()).skipDue(r.id);
-                return true;
-            }, ok -> reload())));
+            bar.addView(small("Skip", false, () -> Bg.run(this,
+                    () -> com.kshitij.accounttracker.data.Repository.of(getApplicationContext()).skipDue(r.id, r.nextDue, r.revision), res -> {
+                        ScheduleActions.report(this, res, "Skipped");
+                        reload();
+                    })));
             bar.addView(small(r.kind == TxType.EXPENSE ? "Cancelled" : "Stop", false,
                     () -> ScheduleActions.cancel(this, r, this::reload)));
             card.body.addView(bar);

@@ -15,7 +15,9 @@ public class App extends Application {
         super.onCreate();
         lock = new AppLock(this);
         registerActivityLifecycleCallbacks(lock);
-        Money.setSymbol(Settings.of(this).currency());
+        Settings st = Settings.of(this);
+        Money.setSymbol(st.currency());
+        Money.setMasked(st.maskAmounts());
     }
 
     public static AppLock lock(Context c) {

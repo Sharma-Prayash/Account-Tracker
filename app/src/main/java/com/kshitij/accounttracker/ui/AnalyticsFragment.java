@@ -177,7 +177,7 @@ public class AnalyticsFragment extends TabFragment {
 
     private void biggest(Snapshot s, Context c) {
         List<Txn> list = new ArrayList<>();
-        for (Txn t : s.txns) if (t.type == TxType.EXPENSE && shown.contains(t.date)) list.add(t);
+        for (Txn t : s.effective) if (t.type == TxType.EXPENSE && shown.contains(t.date)) list.add(t);
         if (list.isEmpty()) return;
         list.sort((x, y) -> Long.compare(y.amount, x.amount));
         Cards.Card card = Cards.add(content, "Biggest expenses", null, null);

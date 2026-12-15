@@ -9,8 +9,11 @@ import android.widget.TextView;
 
 import com.google.android.material.button.MaterialButton;
 import com.kshitij.accounttracker.R;
+import com.kshitij.accounttracker.data.AutoBackup;
 import com.kshitij.accounttracker.data.Repository;
+import com.kshitij.accounttracker.data.Settings;
 import com.kshitij.accounttracker.data.Snapshot;
+import com.kshitij.accounttracker.data.entity.Txn;
 import com.kshitij.accounttracker.data.entity.Account;
 import com.kshitij.accounttracker.data.entity.Budget;
 import com.kshitij.accounttracker.data.entity.Category;
@@ -50,6 +53,7 @@ public class DashboardFragment extends TabFragment {
             welcome.body.addView(b);
         }
 
+        reviews(s, c);
         CycleCard.add(content, s, cycle, v -> main().selectTab(R.id.nav_analytics));
         accounts(s, c);
         totalBalance(s, c, cycle);
@@ -94,7 +98,13 @@ public class DashboardFragment extends TabFragment {
     private void totalBalance(Snapshot s, Context c, Cycle cycle) {
         if (s.accounts.isEmpty()) return;
         long invValue = 0;
-        for (Holding h : s.holdings) if (!h.closed) invValue += s.holdingStats(h).value;
+        int invUnknown = 0;
+        for (Holding h : s.holdings) {
+            if (h.closed) continue;
+            Snapshot.HoldingStats hs = s.holdingStats(h);
+            if (hs.unknown) invUnknown++; // left out, and said so (R10)
+            else invValue += hs.value;
+        }
         long cash = s.ledger.total();
         long held = s.ledger.fundTotal(Fund.HELD);
         long lentOut = s.totalLentOutstanding();
@@ -133,6 +143,120 @@ public class DashboardFragment extends TabFragment {
         card.body.addView(Ui.divider(c));
         Cards.legend(card.body, 0, "Net worth", Money.format(cash - held + invValue + lentOut), 0);
         if (held != 0) Cards.note(card.body, "Net worth excludes others' money and includes what people owe you.");
+        if (invUnknown > 0) {
+            Cards.warning(card.body, "⚠ Incomplete: " + invUnknown + (invUnknown == 1 ? " investment's value is" : " investments' values are")
+                    + " unknown and left out of net worth. Enter what's left under Investments.");
+        }
+        if (!s.planned.isEmpty()) {
+            Cards.legend(card.body, 0, "Cash after " + s.planned.size() + " planned "
+                    + (s.planned.size() == 1 ? "entry" : "entries"), Money.format(s.projected.total()), 0);
+            Cards.note(card.body, "Balances are as of today. Entries dated later count only from their date.");
+        }
+    }
+
+    // ------------------------------------------------------------------ things to check
+
+    private void reviews(Snapshot s, Context c) {
+        if (s.config.pendingRepairFrom != null) pendingCorrection(s, c);
+        List<Txn> auto = s.unverified();
+        if (!auto.isEmpty()) {
+            Cards.Card card = Cards.add(content, "Recorded automatically: please check",
+                    auto.size() + (auto.size() == 1 ? " entry" : " entries"), null);
+            Cards.note(card.body, "A due date isn't proof the payment went through. Tap one if it didn't happen.");
+            for (int i = 0; i < Math.min(5, auto.size()); i++) {
+                Txn t = auto.get(i);
+                Cards.Row r = TxnDisplay.add(card.body, t, s, true);
+                r.root.setOnClickListener(v -> unverifiedMenu(t));
+            }
+            if (auto.size() > 5) Cards.note(card.body, "…and " + (auto.size() - 5) + " more (Transactions → To check).");
+            new Form(c, card.body).button("All of these happened", false, v -> Bg.run(requireActivity(), () -> {
+                Repository.of(c.getApplicationContext()).confirmAllUnverified();
+                return true;
+            }, ok -> refresh(), e -> Ui.info(requireContext(), "Couldn't confirm them", String.valueOf(e.getMessage()))));
+        }
+
+        List<Txn> review = s.needingReview();
+        if (!review.isEmpty()) {
+            Cards.Card card = Cards.add(content, "Entries to review after the update",
+                    review.size() + (review.size() == 1 ? " entry" : " entries"), null);
+            Cards.note(card.body, "Dated after the update day (they now count only from their date), or automatic entries "
+                    + "from the old version that couldn't be classified. Open one and save it to mark it reviewed.");
+            for (int i = 0; i < Math.min(5, review.size()); i++) TxnDisplay.add(card.body, review.get(i), s, true);
+        }
+
+        for (Holding h : s.holdings) {
+            if (h.closed) continue;
+            Snapshot.HoldingStats hs = s.holdingStats(h);
+            if (!hs.needsReview && !hs.unknown) continue;
+            Cards.Card card = Cards.add(content, "Investment value to check", null, null);
+            Cards.row(card.body, h.type.emoji, Palette.PURPLE, h.name, hs.unknown
+                    ? (hs.unknownSince != null
+                            ? "Part was withdrawn and what's left is unknown. Enter its current value."
+                            : "More was withdrawn than its last value, so its value is unknown. Enter what's left.")
+                    : "A value carried over from the old version is negative. Enter its real current value.", null, 0, v -> {
+                        Intent i = new Intent(c, HoldingDetailActivity.class);
+                        i.putExtra(HoldingDetailActivity.EXTRA_ID, h.id);
+                        startActivity(i);
+                    });
+        }
+
+        Settings st = Settings.of(c);
+        if (st.autoBackup()) {
+            String problem = st.lastBackupError();
+            if (problem == null && AutoBackup.isDue(c)) problem = AutoBackup.blocker(c);
+            if (problem != null) {
+                Cards.Card card = Cards.add(content, "Backup needs attention", null,
+                        v -> startActivity(new Intent(c, SettingsActivity.class)));
+                Cards.warning(card.body, "⚠ " + problem + " Tap to open Settings → Backups.");
+            }
+        }
+    }
+
+    /**
+     * R8: a correction to the automatic moves to Savings is stored but blocked by a closed account.
+     * Names the account (this screen is behind the app lock) and says how to let it through.
+     */
+    private void pendingCorrection(Snapshot s, Context c) {
+        Cards.Card card = Cards.add(content, "A Savings correction is waiting", null, null);
+        TextView msg = Cards.warning(card.body, "⚠ An entry in a finished salary cycle (from "
+                + Ui.date(s.config.pendingRepairFrom) + ") changes how much was moved to Savings, but the correction "
+                + "would change a closed account, so it hasn't been applied yet. It is kept until it can be.");
+        Context app = c.getApplicationContext();
+        Bg.run(requireActivity(), () -> Repository.of(app).pendingRepair(), p -> {
+            if (!isAdded() || p == null || p.blockingAccounts.isEmpty()) return;
+            msg.setText("⚠ An entry in a finished salary cycle (from " + Ui.date(p.from) + ") changes how much was moved to "
+                    + "Savings, but the correction would change " + String.join(", ", p.blockingAccounts)
+                    + ", which " + (p.blockingAccounts.size() == 1 ? "is" : "are") + " closed. Reopen "
+                    + (p.blockingAccounts.size() == 1 ? "it" : "them") + " (Accounts → Closed): the correction is applied "
+                    + "right away. Then check each fund before closing again.");
+        }, e -> { /* the general message above still stands */ });
+    }
+
+    private void unverifiedMenu(Txn t) {
+        Context app = requireContext().getApplicationContext();
+        CharSequence[] items = {"It happened", "It didn't happen: remove it", "Edit it"};
+        Ui.pick(requireContext(), Money.format(t.amount) + " · " + Ui.shortDate(t.date), items, w -> {
+            if (w == 2) {
+                Intent i = new Intent(requireContext(), EditTransactionActivity.class);
+                i.putExtra(EditTransactionActivity.EXTRA_ID, t.id);
+                startActivity(i);
+                return;
+            }
+            Bg.run(requireActivity(), () -> {
+                if (w == 0) {
+                    Repository.of(app).confirmTxn(t.id);
+                    return Repository.MarkResult.RECORDED;
+                }
+                return Repository.of(app).removeUnverified(t.id);
+            }, res -> {
+                if (res == Repository.MarkResult.STALE) {
+                    Ui.toast(requireContext(), "It was already confirmed, so it was kept.");
+                } else if (res == Repository.MarkResult.MISSING) {
+                    Ui.toast(requireContext(), "That entry no longer exists.");
+                }
+                refresh();
+            }, e -> Ui.info(requireContext(), "Couldn't change it", String.valueOf(e.getMessage())));
+        });
     }
 
     private void people(Snapshot s, Context c) {

@@ -35,10 +35,16 @@ public class InvestFragment extends TabFragment {
     protected void render(Snapshot s) {
         Context c = requireContext();
         long value = 0, invested = 0, redeemed = 0, monthlySip = 0;
+        int unknown = 0;
         Map<HoldingType, Long> byType = new EnumMap<>(HoldingType.class);
         for (Holding h : s.holdings) {
             if (h.closed) continue;
             Snapshot.HoldingStats hs = s.holdingStats(h);
+            if (hs.unknown) {
+                // Its value can't be estimated (R10): left out of every total, and said so below.
+                unknown++;
+                continue;
+            }
             value += hs.value;
             invested += hs.invested;
             redeemed += hs.redeemed;
@@ -52,6 +58,11 @@ public class InvestFragment extends TabFragment {
 
         Cards.Card sum = Cards.add(content, "Portfolio", "Current value", null);
         Cards.big(sum.body, Money.format(value), 0);
+        if (unknown > 0) {
+            Cards.warning(sum.body, "⚠ Incomplete: " + unknown + (unknown == 1 ? " investment is" : " investments are")
+                    + " left out of these totals because " + (unknown == 1 ? "its" : "their")
+                    + " value is unknown (after a withdrawal). Open it and enter what's left.");
+        }
         Cards.legend(sum.body, 0, "Invested", Money.format(invested), 0);
         if (redeemed > 0) Cards.legend(sum.body, 0, "Withdrawn", Money.format(redeemed), 0);
         Cards.legend(sum.body, 0, "Gain / loss", Money.signed(gain)
@@ -114,11 +125,16 @@ public class InvestFragment extends TabFragment {
         RecurringRule r = s.activeRuleFor(h.id);
         if (r != null) sub.append(" · ").append(Money.format(r.amount)).append(" ").append(r.freq.label.toLowerCase());
         Cards.Row row = Cards.row(parent, h.type.emoji, Palette.orDefault(h.color, h.type.ordinal() + 1), h.name, sub.toString(),
-                Money.format(hs.value), 0, v -> {
+                hs.unknown ? "Value unknown" : Money.format(hs.value), 0, v -> {
                     Intent i = new Intent(c, HoldingDetailActivity.class);
                     i.putExtra(HoldingDetailActivity.EXTRA_ID, h.id);
                     startActivity(i);
                 });
+        if (hs.unknown) {
+            row.second("⚠ Enter what's left", Ui.color(c, R.color.expense));
+            if (h.closed) row.root.setAlpha(0.6f);
+            return;
+        }
         long g = hs.gain();
         row.second(hs.invested > 0 ? Money.signed(g) + " (" + Ui.pct(hs.gainPct()) + ")" : null, Ui.signColor(c, g));
         if (h.closed) row.root.setAlpha(0.6f);

@@ -7,6 +7,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Snapshot;
 import com.kshitij.accounttracker.data.entity.Holding;
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.domain.HoldingType;
 import com.kshitij.accounttracker.domain.Money;
 
@@ -45,7 +46,7 @@ public class EditHoldingActivity extends ScrollActivity {
         if (!editing) {
             h = new Holding();
             if (!s.activeAccounts().isEmpty()) accountId = s.activeAccounts().get(0).id;
-            start = LocalDate.now();
+            start = AppClock.today();
         } else {
             type = h.type;
             accountId = h.accountId;
@@ -71,9 +72,13 @@ public class EditHoldingActivity extends ScrollActivity {
         Form.Field opening = f.amount("Invested before using this app", false);
         if (h.openingInvested > 0) opening.set(Money.toInput(h.openingInvested));
         f.help("Money you put in before today. It counts as invested but isn't taken from any account now.");
-        Form.Field value = f.amount("Current value (optional)", false);
-        if (h.currentValue != null) value.set(Money.toInput(h.currentValue));
-        f.help("Leave blank to show it at the invested amount (or an interest-based estimate for RD/FD/PPF).");
+        Form.Field value = f.amount("Current value today (optional)", false);
+        if (editing) {
+            value.show(false);
+            f.help("To record what it's worth now, use \"Update current value\" on the investment's page.");
+        } else {
+            f.help("Leave blank to show it at the invested amount (or an interest-based estimate for RD/FD/PPF).");
+        }
 
         f.section("Dates & interest");
         Form.Field rate = f.text("Interest rate % per year (RD/FD/PPF)", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
@@ -86,7 +91,7 @@ public class EditHoldingActivity extends ScrollActivity {
         }));
         Form.Field matF = f.picker("Maturity date (optional)", v -> {});
         matF.set(maturity == null ? "" : Ui.date(maturity));
-        matF.edit.setOnClickListener(v -> Ui.pickDate(this, maturity == null ? LocalDate.now().plusYears(1) : maturity, d -> {
+        matF.edit.setOnClickListener(v -> Ui.pickDate(this, maturity == null ? AppClock.today().plusYears(1) : maturity, d -> {
             maturity = d;
             matF.set(Ui.date(d));
         }));
@@ -117,7 +122,7 @@ public class EditHoldingActivity extends ScrollActivity {
             Long op = opening.amountOrZero();
             if (op == null) return;
             Long val = null;
-            if (!value.text().isEmpty()) {
+            if (!editing && !value.text().isEmpty()) {
                 val = value.amount();
                 if (val == null) return;
             }
@@ -141,18 +146,15 @@ public class EditHoldingActivity extends ScrollActivity {
             h.institution = inst.text().isEmpty() ? null : inst.text();
             h.accountId = accountId;
             h.openingInvested = op;
-            if (val == null) {
-                h.currentValue = null;
-            } else if (h.currentValue == null || !val.equals(h.currentValue)) {
-                h.currentValue = val;
-                h.valueUpdated = LocalDate.now();
-            }
+            // v0.3: values are dated valuations (never touched by money flows); the old
+            // currentValue column is left exactly as it was, for the record.
+            final Long newValue = val;
             h.rateBp = bp;
             h.startDate = start;
             h.maturityDate = maturity;
             h.note = note.text().isEmpty() ? null : note.text();
             h.closed = closed.on();
-            Bg.run(this, () -> Repository.of(getApplicationContext()).saveHolding(h), newId -> {
+            Bg.run(this, () -> Repository.of(getApplicationContext()).saveHolding(h, newValue, AppClock.today()), newId -> {
                 if (editing || !(type == HoldingType.MUTUAL_FUND || type == HoldingType.RD || type == HoldingType.PPF
                         || type == HoldingType.NPS)) {
                     finish();

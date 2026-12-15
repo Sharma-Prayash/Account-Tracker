@@ -3,6 +3,7 @@ package com.kshitij.accounttracker.ui;
 import android.text.InputType;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Snapshot;
 import com.kshitij.accounttracker.data.entity.Budget;
@@ -21,8 +22,8 @@ public class EditBudgetActivity extends ScrollActivity {
     private Budget budget;
     private boolean editing;
     private Set<Long> cats = new LinkedHashSet<>();
-    private LocalDate start = LocalDate.now();
-    private LocalDate end = LocalDate.now().plusDays(6);
+    private LocalDate start = AppClock.today();
+    private LocalDate end = AppClock.today().plusDays(6);
 
     @Override
     protected String screenTitle() {

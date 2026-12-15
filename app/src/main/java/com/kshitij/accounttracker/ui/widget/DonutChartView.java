@@ -79,6 +79,13 @@ public class DonutChartView extends View {
         long total = 0;
         for (long v : values) total += Math.max(0, v);
         canvas.drawArc(rect, 0, 360, false, track);
+        // Privacy mode: segment sizes would reveal the hidden amounts.
+        boolean masked = com.kshitij.accounttracker.domain.Money.masked();
+        if (masked) {
+            fit(top, "Hidden", r * 1.6f, sp(15));
+            canvas.drawText("Hidden", cx, cy + top.getTextSize() / 3f, top);
+            return;
+        }
         if (total > 0) {
             float start = -90f;
             int nonZero = 0;

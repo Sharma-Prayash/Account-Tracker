@@ -2,6 +2,7 @@ package com.kshitij.accounttracker.ui;
 
 import android.text.InputType;
 
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Snapshot;
 import com.kshitij.accounttracker.data.entity.Loan;
@@ -21,7 +22,7 @@ public class EditLoanActivity extends ScrollActivity {
     private boolean editing;
     private Long personId;
     private Long accountId;
-    private LocalDate date = LocalDate.now();
+    private LocalDate date = AppClock.today();
     private LocalDate due;
 
     @Override
@@ -120,7 +121,7 @@ public class EditLoanActivity extends ScrollActivity {
 
         Form.Field dueF = f.picker("Due back by (optional)", v -> {});
         dueF.set(due == null ? "" : Ui.date(due));
-        dueF.edit.setOnClickListener(v -> Ui.pickDate(this, due == null ? LocalDate.now().plusMonths(1) : due, d -> {
+        dueF.edit.setOnClickListener(v -> Ui.pickDate(this, due == null ? AppClock.today().plusMonths(1) : due, d -> {
             due = d;
             dueF.set(Ui.date(d));
         }));

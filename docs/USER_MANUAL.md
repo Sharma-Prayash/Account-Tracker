@@ -1,4 +1,4 @@
-# Account Tracker: User Manual (v0.2)
+# Account Tracker: User Manual (v0.3)
 
 A private, offline money manager for Android. It keeps your **salary, savings and investments
 separate even when they all sit in the same bank account**, and it tracks your spending one
@@ -6,11 +6,21 @@ separate even when they all sit in the same bank account**, and it tracks your s
 
 ---
 
-## Updating from v0.1: your data stays
+## Updating from v0.1 or v0.2: your data stays
 
-v0.2 installs **on top of** the app already on your phone. The first time it opens, it upgrades
+v0.3 installs **on top of** the app already on your phone. The first time it opens, it upgrades
 the database in place (adding the new tables and columns) and keeps every account, entry, budget,
-investment, schedule and setting.
+investment, schedule and setting. Then, once, inside a single all-or-nothing step, it:
+* moves your cycle settings into the encrypted database;
+* links old end-of-cycle moves to their cycle;
+* turns each investment's "current value" into a dated value (see §8);
+* marks for review any entry dated after today.
+
+No amount is changed and nothing is deleted.
+
+**Already tried an earlier v0.3 test build?** That's fine. The database now upgrades to schema 4 from
+v0.1, v0.2, or either earlier v0.3 build (with or without the three columns added later). Only
+missing columns are added, and anything already stored in them is kept.
 
 To make sure of that:
 1. **Take an encrypted backup first** (Settings → Create encrypted backup). It's your safety net.
@@ -23,9 +33,26 @@ To make sure of that:
    If Android says *"App not installed"* or *"signatures don't match"*, stop. Don't uninstall:
    build it with the original key instead.
 
-What's new: **People & loans** (§9a), **others' money in your accounts** (§9b), **ask-first
-subscriptions and salary** with a *Mark* button (§9), and cycles that follow a **late** salary as
-well as an early one (§1).
+**New in v0.3 (mostly correctness and safety):**
+* **Balances are as of today.** Entries dated in the future are *planned*: listed, but they change
+  no balance until their date (§5).
+* **Close an account** instead of deleting it. Its balance moves to another account and its history
+  stays (§4). Only an unused account can be deleted.
+* **Investment values are dated** and kept apart from the money you put in. Correcting an old
+  purchase changes the cost, never the value you entered (§8).
+* **Editing an old entry fixes the end-of-cycle move.** If the entry is in a finished cycle, you see
+  the correction to the amount moved to Savings first, then confirm (§7).
+* **Backups are checked before they count.** Each file is decrypted and re-read before it's kept.
+  Optional automatic backups go to a folder you choose, keeping several dated copies. A restore is
+  fully checked first and reports problems clearly (§15).
+* **Automatic schedules are marked "unverified"** until you confirm them. Optional reminders show
+  no names or amounts (§9).
+* **Privacy mode** hides amounts and charts. Backup, restore, CSV export and erase now ask for your
+  PIN, and there's a security log (§14).
+* The Transactions tab loads entries a page at a time, with new *Planned* and *To check* filters (§12).
+
+v0.2 added **People & loans** (§9a), **others' money in your accounts** (§9b), **ask-first
+subscriptions and salary** (§9), and cycles that follow a **late** salary as well as an early one (§1).
 
 ---
 
@@ -93,6 +120,14 @@ The cycle follows the day your salary **actually** arrives, if that's within 6 d
 
 Record or **mark** the salary on the day it's credited (§9) and the dates sort themselves out.
 
+**Only salary that has arrived counts.** A cycle boundary moves only for a salary dated today or
+earlier. An automatic salary entry counts once you confirm it (*It happened*). A salary you enter
+ahead of time (say, expected on the 4th while today is the 2nd) appears in forecasts such as
+"Cash after N planned", but doesn't change which cycle today belongs to. Until the salary arrives,
+the cycle follows the usual payday. If it then arrives within 6 days, the boundary moves to that
+day. The days before it go back to the previous cycle, and no day ever belongs to two cycles.
+Every screen, the Transactions tab and the rollover all use this one rule.
+
 ---
 
 ## 2. Installing the app
@@ -147,14 +182,46 @@ There is **no limit** on the number of accounts.
 
 ### Account page
 Tap any account on the Dashboard:
-* Total balance, a coloured bar showing the fund split, and each fund's balance.
-* **Tap a fund** to correct its balance (e.g. to match your bank app). The app records the
-  difference as an *Adjustment*, so your history stays honest.
+* Total balance **today**, a coloured bar showing the fund split, and each fund's balance. If the
+  account has planned (future-dated) entries, you also see the balance once they happen.
+* **Tap a fund** to correct today's balance (e.g. to match your bank app). The app records the
+  difference as an *Adjustment*, so your history stays honest. Planned entries never count here,
+  so a future entry can't turn into a wrong correction.
 * **Add entry**: a new transaction, with this account already selected.
 * **Move between funds**: e.g. Monthly → Savings inside the same account.
-* **Edit account**: rename, change the icon or colour, **archive** (hide but keep history) or **delete**.
-  An account that has loan or others'-money entries can't be deleted, because that would change what people
-  owe you or what you hold for them. Archive it, or settle and delete those entries first.
+* **Edit account**: rename, change the icon or colour, **archive**, **close** or **delete**.
+
+### Archive, close or delete?
+| | What happens | Use it when |
+|---|---|---|
+| **Archive** | Hidden from the dashboard and pickers. Nothing else changes; undo any time | You want it out of the way for now |
+| **Close** | Today's balance moves to an account you pick, as ordinary transfers (each person's money you hold moves too). Schedules using it end today. It takes no new entries, and its history stays searchable. You can reopen it | The bank account or card is really closed |
+| **Delete** | Removed permanently | **Only** for an account with no entries and no schedules (e.g. created by mistake) |
+
+An account with any entries can't be deleted, because removing its transfers would silently change
+other accounts' balances. Close it instead. Example: SBI had ₹20,000 and sent ₹5,000 to HDFC.
+Closing SBI into Axis moves SBI's remaining ₹15,000 to Axis. HDFC stays at ₹10,000, and the transfer
+is still in its history.
+
+An account can't be closed while it has entries dated after today. Move or delete those first. It also
+can't be closed while the previous salary cycle is still waiting for a late salary (up to 6 days);
+record the salary or try again a few days later.
+
+Once closed, an account's entries are frozen: reopen it to change them. If you change an older
+entry in **another** account and that would alter a closed account's end-of-cycle move, the app
+refuses and explains: reopen the closed account, make the change, then close it again (its
+balance is settled afresh). This keeps every fund of a closed account at exactly zero.
+
+**When an automatic payment needs such a correction:** sometimes an automatic payment for an
+earlier cycle is recorded after an account was closed, and the correction would change the
+closed account. The payment itself is still recorded. The app also **remembers the correction**:
+
+* The Dashboard shows *A Savings correction is waiting*, naming the closed account.
+* The reminder is kept across restarts and backups.
+* **Reopening** that account applies the correction straight away.
+
+Then check each fund on its page before closing it again: a total of zero can hide, for example,
++₹400 Monthly and −₹400 Savings. Closing settles each fund separately.
 
 ---
 
@@ -189,6 +256,23 @@ Two more types are created from other screens:
 Tap any transaction anywhere in the app to **edit** or **delete** it. Balances are always
 recomputed from the full history, so edits are always consistent.
 
+### Dates in the future (planned entries)
+You can date an entry ahead, e.g. rent due on the 1st. Until that day it is **planned**:
+* it's listed (marked *planned*, with its own *Planned* filter in Transactions);
+* it changes **no** current balance, the cycle card, budgets or a balance correction;
+* the Dashboard and account page show the balance *after* planned entries separately.
+
+Example: on 15 Dec you have ₹20,000 and enter a ₹5,000 purchase dated 20 Dec and a ₹30,000 salary
+dated 1 Jan. Today's balance stays ₹20,000. It becomes ₹15,000 on 20 Dec and ₹45,000 on 1 Jan.
+
+### Every save is checked
+The same rules apply whether you save in the editor, a schedule posts, an account is closed or a
+backup is restored. For example: an amount can't be zero, a closed account takes no new entries,
+and you can't give back more of someone's money than you hold **on that day**. Money you receive for
+someone tomorrow can't pay for something today, and a receipt can't be moved to after its payout.
+Notes can be up to 2,000 characters and names up to 200. If something's wrong, the field is
+highlighted with the reason and **nothing** is saved.
+
 ---
 
 ## 6. The salary cycle card
@@ -209,7 +293,8 @@ This salary cycle        5 Nov – 4 Dec 2026 · 25 days left
 
 * **Available** = money carried over from the last cycle + income into Monthly (+ anything moved
   into Monthly from Savings or the Invest reserve).
-* **Left** always equals the total of all Monthly funds right now.
+* **Left** always equals the total of all Monthly funds **today**. Planned entries later in the cycle
+  are listed under the card ("not counted until their date").
 * **Warnings** appear if you paid anything from Savings or the Invest reserve, or overspent.
 * If no salary has been recorded in the current cycle yet, the card reminds you to add it.
 
@@ -226,10 +311,26 @@ When a cycle ends, the app (next time you unlock it) handles the money still in 
 Notes:
 * Only the **net** leftover is moved. If your bank's Monthly is +₹20,000 but your credit card's
   Monthly is −₹5,000 (spent, bill not paid yet), only ₹15,000 moves to Savings.
-* If you add an expense to a cycle that's already closed, the difference stays in Monthly and
-  is swept at the next rollover.
+* **Changing a finished cycle corrects its move.** Adding, editing or deleting an entry dated in a
+  cycle that already ended recalculates how much was moved to Savings, from that cycle onwards.
+  You see the change before it's saved. For example: *"Cycle ending 4 Jan 2027, HDFC: ₹5,000 → ₹3,000"*.
+  **Cancel** leaves both your entry and the moves untouched.
+  * The move is **updated in place**; doing it again changes nothing.
+  * Your own transfers are never touched.
+  * Each correction is written to the security log (§14).
+  * The automatic move itself can't be edited by hand. To take money back out, add a transfer
+    Savings → Monthly.
+* A late salary that moves a cycle boundary is handled the same way.
+* Changing the cycle day, the salary setting or the rollover rule restarts tracking from the
+  current cycle. Earlier cycles keep what they already moved.
+  * If a **Savings correction is waiting** (§4), it's applied first, under the old settings.
+  * If a closed account still blocks it, the settings **aren't changed**. The message names the
+    account and offers *Open accounts*: reopen it (the correction applies), then change the settings.
 * If salary hasn't been recorded yet, the rollover **waits up to 6 days** past the usual salary
-  day, because a late salary would move the cycle's end.
+  day, because a late salary would move the cycle's end. A salary entered ahead of time doesn't
+  end the wait; it counts from the day it arrives (§1).
+* If a correction can't be applied because it would change a closed account, it isn't lost: see
+  §4, *When an automatic payment needs such a correction*.
 * Others' money (§9b) is never swept. Only your Monthly money is.
 * Change the rule in **Settings → Unspent money at cycle end**.
 
@@ -244,7 +345,7 @@ Notes:
 | Type | Mutual fund / SIP, RD, FD, Stocks, PPF, NPS, EPF, Gold, Other |
 | Usually paid from | Default account for its instalments |
 | Invested before using this app | Money you'd already put in. It counts as invested **without** debiting any account today |
-| Current value | Optional. What it's worth today (from your MF app / passbook) |
+| Current value today | Optional, when adding it. Later, use *Update current value* on its page |
 | Interest rate, start and maturity dates | For RD / FD / PPF. Used to estimate the value and maturity amount (quarterly compounding; yearly for PPF) |
 
 The **Invest tab** shows:
@@ -256,9 +357,48 @@ The **Invest tab** shows:
 **Investment page:** *Add money*, *Withdraw / redeem*, *Update current value*, *Set up SIP / RD
 instalment*, *Edit details*, and the full history.
 
-> **How value works:** if you've never set a current value, the holding is shown at the amount
-> invested (or the interest estimate for RD/FD/PPF). Once you set a value, every new SIP
-> instalment adds to it and every withdrawal subtracts from it, until you update it again.
+> **How value works (v0.3):** the **cost** and the **value** are kept apart.
+> * **Cost** = invested before the app + every *Invest* − every *Withdraw*. Editing or deleting
+>   one of those changes the cost only.
+> * **Value** = the latest value you entered (*Update current value*, with its date). It covers
+>   everything added or withdrawn on or before that date. Money added or withdrawn **after** it is
+>   shown on top as an **estimate**, until you enter a newer value.
+> * With no value entered, it's shown at cost (or the interest estimate for RD/FD/PPF).
+>
+> Example: invest ₹10,000, then enter a value of ₹14,000. If you later correct the purchase to
+> ₹9,000, the value stays ₹14,000, the cost becomes ₹9,000 and the gain is ₹5,000.
+>
+> The page lists the **Value history**; tap one to delete it. *Stop tracking value* removes them all.
+> Values from v0.2 were carried over. If money moved after a value was typed in, it's shown as
+> *"carried over (exact date unknown)"*. A carried-over **negative** value is kept exactly as it was
+> and flagged on the Dashboard: enter the real value to fix it.
+
+**Withdrawing (v0.3):** *Withdraw / redeem* asks **"Did you withdraw everything?"**
+* **Everything**: the value becomes ₹0 from that day, and the gain is what you got out minus what
+  you put in. Example: you invested ₹8,000, the last value entered was ₹8,000, and you redeem
+  everything for ₹10,000. The value is ₹0 and the gain is ₹2,000. If you had invested ₹6,000, the
+  gain would be ₹4,000. Earlier values stay in the history.
+* **Only part**: enter what's left right after it, or tap *I don't know*.
+  * With *I don't know*, it's kept as **Value unknown**, never as ₹0. If you entered a value
+    earlier, the app estimates from that, as long as the estimate isn't below zero. Otherwise it's
+    left out of totals with no gain shown, until you enter a value with *Update current value*.
+* What you enter is saved as the value **right after the withdrawal**, tied to it. Deleting the
+  withdrawal removes it again; editing the withdrawal's date moves it.
+* **Several entries for the same investment on the same day:**
+  * A value you enter with *Update current value* is the value at the **end** of its day, so it
+    includes everything that day.
+  * A value entered with a withdrawal is the value right after **that** withdrawal. A purchase
+    after it that day is added on top. Example: you sell everything for ₹10,000 (cost ₹8,000) and
+    buy ₹3,000 back that afternoon. The value is ₹3,000 and the gain is ₹2,000.
+  * When the order matters, the app asks: **"Before or after the withdrawal?"** The answer is
+    stored with the entries, so editing, undoing or restoring keeps the same order. Without an
+    answer, the order you entered them is used.
+* **Value unknown:** shown when you said you don't know what's left and there's no sound
+  estimate. It's also shown when more was withdrawn since the last value than that value (it
+  grew by an amount the app can't know). Either way it's never shown as a negative number or
+  silently as ₹0.
+  * It's left out of the portfolio total and net worth, and both say they're incomplete.
+  * The Dashboard asks you to enter what's left.
 
 ---
 
@@ -273,8 +413,15 @@ subscription, bill, salary or standing transfer **once**:
 * **Repeats:** weekly, monthly, quarterly, yearly.
 * **Ends:** never, after N payments (use this for an RD's remaining tenure), or on a date.
 * **Record automatically, don't ask**:
-  * **On** (default for SIP/RD and transfers): posted on its date with no action needed.
+  * **On** (default for SIP/RD and transfers): posted on its date with no action needed. A due date
+    isn't proof the debit went through, so each automatic entry is marked **unverified**. The
+    Dashboard lists them under *Recorded automatically: please check*:
+    * tap one → *It happened*, *It didn't happen: remove it* (it then changes no balance), or *Edit*;
+    * **All of these happened** confirms them all;
+    * editing and saving one also confirms it.
   * **Off** (default for subscriptions, bills and salary): the app **asks you** instead (below).
+* Each due date is recorded **at most once**. A payment marked late settles the instalment that was
+  due, never the next one. Running maintenance twice, or editing the schedule, can't duplicate it.
 
 ### Ask-first subscriptions and salary (v0.2)
 Subscription charges and salary don't always land on the same day, or with the same amount. For
@@ -283,7 +430,11 @@ these schedules:
 1. **On the due date**, when you open the app, it asks: *"Netflix (₹649) was due today. Have the
    charges been deducted?"* (for salary: *"Has it been credited?"*)
    * **Yes**: enter the real amount and date (defaults: the usual amount, today). It's recorded
-     with the time you marked it, and the schedule moves to its next date.
+     with the time you marked it, and the schedule moves to its next date. It settles exactly the
+     instalment the question was about: a second tap, or an old screen, records nothing more and
+     says so ("already recorded" / "already moved on"). If the schedule was **edited** while the
+     question was open (another amount or account), nothing is recorded: the app says it changed
+     and asks again with the new details.
    * **Not yet**: nothing is recorded and the app stops asking for that date.
    * **Cancelled** (subscriptions) / **Skip this one** (others).
 2. **When it actually happens later**, open **Scheduled payments** (⋮ menu, or the Dashboard card).
@@ -293,14 +444,30 @@ these schedules:
    charged before the due date), *Skip*, ***Subscription cancelled: end it today***, *Edit*.
 
 **Cancelling** a subscription sets its end date to today. Nothing more is recorded or asked, and
-past entries stay in your history. It then appears under *Finished or paused* as "Ended <date>".
+past entries stay in your history. If the schedule was edited after the dialog opened, nothing is ended,
+and the app says so. Deleting a schedule works the same way. It then appears under *Finished or paused* as "Ended <date>".
 
 **Dates in the past:** if the first date you pick is already past, the app asks whether to
 **Start from next** (usual when you're setting up: your balances already include those payments)
-or **Record them** (only if they're missing from your balances).
+or **Record them** (only if they're missing from your balances). *Record them* saves the schedule
+and all its past payments together. If anything fails, nothing is saved: no schedule and no
+payments. Fix the problem and save again; you'll get exactly one schedule.
 
-Schedules are processed every time you unlock the app. Nothing runs in the background, and the
-app never needs the internet.
+**Editing a schedule while it moves on:** if an instalment was recorded or skipped after you
+opened the edit screen, saving is refused ("this schedule changed after you opened it"). Close
+the screen and open it again, so the newer progress is never overwritten.
+
+Schedules are processed every time you unlock the app, and the app never needs the internet. If
+the app stayed closed across several due dates, the first unlock asks about **every** missed
+date, oldest first, each exactly once ("3 instalments of this schedule are due; this is the
+oldest"). A very large backlog of automatic instalments is recorded in chunks over the next unlocks.
+
+### Reminders (optional, v0.3)
+**Settings → Reminders → Due-date reminders.** On a day something is due, you get a notification
+that says only *"Something may be due today. Open the app to confirm or skip it."* It never shows a
+name or an amount. Only the due **days** are stored outside the encrypted database. Nothing is
+recorded until you unlock the app. Reminders come back after a reboot. If you deny notification
+permission there are no reminders, but everything is still asked about when you unlock.
 
 ---
 
@@ -392,10 +559,12 @@ You can't give back more than you hold for that person in that account; the app 
 ## 12. Transactions tab
 
 * **‹ dates ›** to change the cycle. Tap the dates for **All time**.
-* Filters: **All / Expenses / Income / Transfers / Investments / People**, an **account** picker, and
-  **search** (notes, categories, accounts, investment names, people, amounts).
-* Grouped by day, with an income/expense total for whatever is filtered. Up to 500 entries are
-  shown; narrow the filters for more.
+* Filters: **All / Expenses / Income / Transfers / Investments / People / Planned / To check**,
+  an **account** picker (closed accounts included), and **search**. Search matches notes,
+  categories, accounts, investment names and people; type a number to find that exact amount.
+* Grouped by day, with an income/expense total for **everything** filtered. Entries load 200 at a
+  time; **Show more** continues exactly where the list stopped. Typing a new search drops the
+  results of the previous one.
 
 ---
 
@@ -426,6 +595,12 @@ Income: Salary, Freelance, Interest & Dividends, Refunds & Cashback, Gifts, Othe
 | **Screenshots blocked** | Screens can't be captured or recorded, and the Recents preview is blank |
 | **Overlay protection** | Taps are ignored while another app draws over this one (anti-tapjacking) |
 | **No cloud/device-transfer backup** | Android won't copy the data off the phone. Use the encrypted backup instead |
+| **PIN again for sensitive actions** (v0.3) | Backup, restore, CSV export, erase and saving the backup password each ask for your PIN (or fingerprint) right then. The approval is used once for that action. Leaving the app while it's asking cancels it |
+| **Privacy mode** (v0.3) | ⋮ menu → **Hide amounts** (or Settings → Display). Every amount shows as ₹•••••, charts and the fund bar are hidden, and screen readers hear the hidden text too. Exports are never masked |
+| **Security log** (v0.3) | Settings → Security → **Security log** lists backups, restores, exports, erases, identity checks and automatic corrections, with time and outcome. It's stored in the encrypted database. It records only what kind of action happened, when, and whether it worked: never names, amounts, error text, a password, a PIN or file content. *Erase all data* clears it too |
+| **Generic reminders** (v0.3) | Notifications never show names or amounts (§9) |
+
+The app has no "copy" buttons, so nothing financial is ever put on the clipboard by the app.
 
 **Forgot PIN?** On the lock screen, tap *Forgot PIN?* → *Erase everything*. This wipes the app's
 data. Then restore your latest encrypted backup.
@@ -434,7 +609,8 @@ data. Then restore your latest encrypted backup.
 
 ## 15. Backup, restore and CSV export
 
-All of these are in **Settings → Data**.
+Backups are in **Settings → Backups**; CSV export and erase are in **Settings → Data**. Each asks for
+your PIN first.
 
 ### Encrypted backup (do this regularly!)
 Your data lives only on this phone. If the phone is lost or reset, the backup is your only copy.
@@ -442,10 +618,43 @@ Your data lives only on this phone. If the phone is lost or reset, the backup is
    `.atbk` file (Downloads, Google Drive through the file picker, a pen drive…).
 2. The file is encrypted with AES-256-GCM using a key derived from your password
    (PBKDF2, 210,000 iterations). Without the password it's unreadable, and any tampering is detected.
+3. **It's verified before it counts.** After encrypting, the app decrypts the file again, reads it
+   with the restore checker, and compares it with your data **field by field**: every note, name,
+   date, link and setting, not just totals. Text is never shortened: if something is longer than
+   the app allows, the backup stops and tells you what to shorten. After saving, it reads the file back
+   byte for byte. If anything fails (e.g. the storage is full), the new file is deleted and you see
+   why; other backup files are never touched.
+
+### Automatic backups (optional)
+Settings → Backups:
+1. **Backup folder**: pick a folder (a local folder, SD card, or a cloud folder shown in the picker).
+2. **Backup password on this phone**: set the password once. Only the key derived from it is kept,
+   encrypted by the phone's Keystore; the password itself is never stored. The files still restore
+   with the password alone, on any phone.
+3. **Automatic backups: On**, then choose **How often** and **Copies to keep**.
+
+When a backup is due, it runs right after you unlock. Each one is a new dated file
+(`account-tracker-YYYYMMDD-HHMMSS.atbk`), verified like above. Only after a new one is verified are
+the oldest copies beyond your limit removed, and only copies **this phone's app made and verified**.
+Any other file in the folder (another phone's backups, an older install's, files you copied there)
+is never deleted.
+Settings shows when the last verified backup was made. If one fails (folder access removed,
+storage full…), the reason shows in Settings and on the Dashboard. *Back up to the folder now* runs
+one immediately. Only encrypted backup files go to the folder, never the live database.
 
 ### Restore
-**Restore from backup** → pick the `.atbk` file → enter its password. **Everything in the app is
-replaced** by the backup's contents. Your PIN stays the same.
+**Restore from backup** → pick the `.atbk` file → enter its password → **Check file**. Nothing is
+changed yet: the whole file is decrypted and checked first.
+* **A wrong password or a damaged file** → a clear error. Your data is untouched.
+* **A structural problem** (e.g. an entry on an account that isn't in the file) → a specific reason
+  such as *"Entry 123 (Expense, dated 2026-05-02): Pick an account"*. Your data is untouched.
+* **Fixable issues from older versions** (e.g. an investment value that went negative in v0.2)
+  are **listed for review**. They're restored exactly as recorded, never replaced with zero, and
+  flagged in the app.
+
+You then see what the file contains and confirm. **Everything in the app is replaced** in one step:
+entries and cycle settings together, so you get either your old data or the backup's, never a mix.
+Your PIN stays the same. Backups from v0.1 and v0.2 restore too.
 
 ### CSV export
 **Export transactions (CSV)** creates a spreadsheet of every entry (date, type, amount, account,
@@ -453,8 +662,9 @@ fund, category, subcategory, investment, person, note). ⚠️ The CSV is **not 
 you're done. Notes starting with `= + - @` are escaped so spreadsheets don't run them as formulas.
 
 ### Erase all data
-Type `ERASE` to confirm. Deletes all accounts, entries, budgets, investments and schedules and
-restores the default categories. Your PIN and settings are kept.
+Type `ERASE` to confirm. Deletes all accounts, entries, budgets, investments, schedules, people and the
+**security log**, and restores the default categories. Your PIN and settings are kept. ⚠️ Backup files
+and CSV exports saved **outside** the app are not deleted: remove them yourself if they should go too.
 
 ---
 
@@ -493,15 +703,22 @@ The new cycle starts on 5 Dec with the next salary.
   with **bank/UPI SMS parsing**.
 * **One currency.** You can change the symbol, but there's no conversion between currencies.
 * **Investment values are manual.** No live NAV or stock prices (that would need the internet).
-* **No notifications or widgets.** Schedules are processed when you open the app.
+* **Schedules are recorded only inside the unlocked app.** Optional reminders (§9) just nudge you.
+  There are no widgets.
+* **Automatic backups run after an unlock**, not in the background while the phone is locked.
+* **Performance with very large histories hasn't been measured yet.** The Transactions tab pages
+  from the database, but the Dashboard and Analytics still read the whole history. Debug builds log
+  timings (`adb logcat -s AT-Perf`) so this can be measured on your phone before anything is cached.
 * **One salary cycle for all accounts.**
 * **Borrowing** (money *you* owe others) isn't a separate feature yet. Use *I received their money*
   for money you're holding, or an expense category such as EMI & Loans.
 * **Loan interest is simple interest.** There's no compounding.
 * **The RD/FD maturity is an estimate.** Banks round per quarter and deduct TDS.
 * **Biometric unlock gates the app UI.** It doesn't separately encrypt the database key (planned hardening).
-* **Not yet tested on a real device.** That's your round. See below. (The money logic and the
-  v1→v2 database upgrade were checked automatically on the computer.)
+* **v0.3 hasn't been compiled or run yet.** It was written and checked by reading only. The first
+  build in Android Studio is the first compile. Unit tests (`testDebugUnitTest`) and device tests
+  (`connectedDebugAndroidTest`, **on an emulator, never your own phone**) were written for the new
+  rules, but haven't run yet.
 
 ---
 
@@ -520,7 +737,7 @@ Please try these and note anything that crashes, looks wrong, or feels clumsy:
 **Accounts and funds**
 - [ ] Bank account with all three funds; credit card with an amount owed (shows negative)
 - [ ] Correct a fund balance from the account page
-- [ ] Archive and unarchive an account; delete an account with entries (warning shows the count)
+- [ ] Archive and unarchive an account; delete an unused account; an account with entries can only be closed
 
 **Transactions**
 - [ ] Expense from Monthly, and from Savings (confirmation + dashboard warning)
@@ -536,7 +753,7 @@ Please try these and note anything that crashes, looks wrong, or feels clumsy:
 **Investments and schedules**
 - [ ] Add an SIP with "invested before" plus a schedule; the next instalment posts on its date
 - [ ] An RD with interest rate, maturity and "after N payments" → estimated maturity shows
-- [ ] Update a current value → gain/loss shows; the next SIP raises the value
+- [ ] Update a current value → gain/loss shows; the next SIP shows on top of it as an estimate
 - [ ] A bill with *Record automatically* off → waits on the dashboard → Pay / Skip work
 - [ ] A schedule with a past start date → the "already due" question appears and both choices behave correctly
 
@@ -553,6 +770,42 @@ Please try these and note anything that crashes, looks wrong, or feels clumsy:
 - [ ] Tap a subscription → *Subscription cancelled: end it today* → shows "Ended <date>", no more questions
 - [ ] Salary marked 3 days late → the cycle starts that day; the earlier days stay in the previous cycle
 - [ ] Backup → restore with people and loans → everything is back
+
+**New in v0.3**
+- [ ] Install over v0.2 **without uninstalling** → all data is still there; cycle settings unchanged
+- [ ] An entry dated next week → today's balances don't change; *Planned* filter lists it; dashboard shows "after planned"
+- [ ] Correct a fund balance while a future entry exists → the adjustment uses today's balance
+- [ ] Delete an account that has a transfer → refused, offers *Close*; close it into another account → the other account's balance and the old transfer are unchanged
+- [ ] A closed account isn't offered in pickers; *Reopen* brings it back
+- [ ] Investment: enter a value, then edit an old purchase → the value stays; only cost and gain change
+- [ ] Add a SIP after entering a value → value shows as an estimate (+ the SIP)
+- [ ] Add an expense dated in last cycle → the "recalculate" preview appears; *Cancel* changes nothing; *Save* corrects the move to Savings
+- [ ] Open the automatic move ↻ → read-only, with the Savings → Monthly shortcut
+- [ ] An automatic SIP posts → listed under *Recorded automatically*; *It didn't happen* removes it
+- [ ] Leave an ask-first schedule unanswered for 3 months (or move the phone date) → 3 questions, oldest first
+- [ ] Reminders on (allow notifications) → generic notification on the due day, no names/amounts
+- [ ] Privacy mode → every amount and chart is hidden; switch back
+- [ ] Backup / restore / CSV / erase ask for the PIN; leaving the app during the PIN prompt cancels it
+- [ ] Manual backup → "saved and verified"; restore it → "file is valid", contents shown, then restored
+- [ ] Automatic backups to a folder: set password + folder → *Back up to the folder now* → new dated file; with *Copies to keep* = 3, the 4th removes the oldest
+- [ ] Revoke the folder (choose another app's folder / remove access) → failure reason shown in Settings and Dashboard
+- [ ] Restore a backup made by v0.2 → works; anything needing review is listed
+- [ ] Security log lists the above actions (no names or amounts in it)
+- [ ] Someone's money: a receipt dated tomorrow can't fund a payout today
+- [ ] Tap *Deducted* twice quickly → recorded once; the second says "already recorded"
+- [ ] A note of 2,000 characters survives backup → restore exactly
+- [ ] Erase all data → the security log shows only the erase
+- [ ] Salary expected on the 4th, entered on the 2nd → today's cycle doesn't change; on the 4th the new cycle starts that day, with no day in two cycles
+- [ ] An automatic salary → the cycle moves only after *It happened*
+- [ ] Close account A after its leftover moved to Savings; add an automatic bill on B dated in that cycle → payment recorded, Dashboard says a correction is waiting and names A; restart → still there; reopen A → the move is corrected once; check A's funds before closing again
+- [ ] Withdraw everything from an investment for more than its last value → value ₹0, gain = money out − money in; delete the withdrawal → the earlier value is back
+- [ ] Withdraw part and tap *I don't know* when more than the last value was withdrawn → "Value unknown", totals marked incomplete
+- [ ] A SIP with 6 past payments → *Record them* → one schedule, 6 entries; if it fails, no schedule is left
+- [ ] Open a payment question, edit that schedule's amount in another screen, then answer → nothing saved, asked again with the new amount
+- [ ] While a Savings correction is waiting, change the cycle day → refused, names the account, nothing changed; reopen it → change works
+- [ ] Withdraw part of an investment with no value entered, *I don't know* → "Value unknown", left out of totals; enter a value → back in totals
+- [ ] Sell everything, then add ₹3,000 back the same day (answer *After*) → value ₹3,000, gain unchanged; backup → restore keeps it
+- [ ] Install over an earlier v0.3 test build (if you had one) → data is all there
 
 **Budgets, analytics, data**
 - [ ] A cycle budget and a custom-date budget; per-day and forecast make sense

@@ -1,11 +1,13 @@
 package com.kshitij.accounttracker.ui;
 
+import android.content.Context;
 import android.text.InputType;
 
 import com.kshitij.accounttracker.data.Repository;
 import com.kshitij.accounttracker.data.Snapshot;
 import com.kshitij.accounttracker.data.entity.Account;
 import com.kshitij.accounttracker.domain.AccountType;
+import com.kshitij.accounttracker.domain.Money;
 
 public class EditAccountActivity extends ScrollActivity {
     public static final String EXTRA_ID = "id";
@@ -152,28 +154,105 @@ public class EditAccountActivity extends ScrollActivity {
         });
 
         if (editing) {
-            f.dangerButton("Delete account", v -> Bg.run(this,
-                    () -> Repository.of(getApplicationContext()).txnCountForAccount(account.id), count ->
-                            Ui.confirm(this, "Delete " + account.name + "?",
-                                    count == 0 ? "This account has no entries."
-                                            : "This also deletes its " + count + " entries (including transfers to or from it) "
-                                            + "and its scheduled payments. This can't be undone. Archive it instead to keep history.",
-                                    "Delete", () -> Bg.run(this,
-                                            () -> Repository.of(getApplicationContext()).deleteAccount(account.id), deleted -> {
-                                                if (deleted) {
-                                                    finish();
-                                                } else {
-                                                    Ui.info(this, "Can't delete this account",
-                                                            "It has loan or others'-money entries. Deleting them would change what "
-                                                                    + "people owe you or what you hold for them. Settle or delete those "
-                                                                    + "entries first, or archive the account instead.");
-                                                }
-                                            }))));
+            if (account.isClosed()) {
+                f.help("Closed on " + Ui.date(account.closedOn) + ". Its history stays searchable; it takes no new entries.");
+                Context app = getApplicationContext();
+                f.button("Reopen account", false, v -> Bg.run(this, () -> Repository.of(app).reopenAccount(account.id), changes -> {
+                    // A Savings correction that was waiting for this account (R8) is applied on reopening.
+                    if (!changes.isEmpty()) {
+                        Ui.toast(app, "Reopened. A waiting Savings correction was applied: check each fund's balance "
+                                + "before closing it again.");
+                    }
+                    finish();
+                }, e -> Ui.info(this, "Couldn't reopen", String.valueOf(e.getMessage()))));
+            } else {
+                f.button("Close account", false, v -> startClose(s));
+            }
+            f.dangerButton("Delete account", v -> confirmDelete());
         }
     }
 
-    @Override
-    public void finish() {
-        super.finish();
+    /**
+     * Permanent deletion is only for accounts nothing refers to. Anything with history must be
+     * closed instead, so other accounts' balances and transfers stay exactly as they were.
+     */
+    private void confirmDelete() {
+        Context app = getApplicationContext();
+        Bg.run(this, () -> Repository.of(app).txnCountForAccount(account.id), count -> {
+            if (count > 0) {
+                Ui.info(this, "Can't delete " + account.name, "It has " + count + (count == 1 ? " entry" : " entries")
+                        + " (transfers to or from it included). Deleting it would change other accounts' balances and "
+                        + "history. Close it instead: its balance moves to another account and its history stays searchable.");
+                return;
+            }
+            Ui.confirm(this, "Delete " + account.name + "?", "This account has no entries. It will be removed permanently.",
+                    "Delete", () -> Bg.run(this, () -> Repository.of(app).deleteAccount(account.id), result -> {
+                        switch (result) {
+                            case DELETED:
+                            case MISSING:
+                                finish();
+                                break;
+                            case HAS_SCHEDULES:
+                                Ui.info(this, "Can't delete " + account.name, "Scheduled payments use this account. Delete those "
+                                        + "schedules first, or close the account (which ends them).");
+                                break;
+                            default:
+                                Ui.info(this, "Can't delete " + account.name, "It has entries now. Close it instead.");
+                        }
+                    }));
+        });
+    }
+
+    /** Close: settle any balance to another account, end its schedules, then mark it closed. */
+    private void startClose(Snapshot s) {
+        Context app = getApplicationContext();
+        Bg.run(this, () -> Repository.of(app).closurePlan(account.id), plan -> {
+            if (plan.account == null) {
+                finish();
+                return;
+            }
+            if (plan.planned > 0) {
+                Ui.info(this, "Can't close yet", plan.planned + (plan.planned == 1 ? " entry is" : " entries are")
+                        + " dated after today on this account. Delete them or move them to another account first.");
+                return;
+            }
+            if (plan.heldUnattributed != 0) {
+                Ui.info(this, "Can't close yet", "Part of the others'-money balance here isn't linked to a person. Correct it first.");
+                return;
+            }
+            StringBuilder msg = new StringBuilder();
+            if (plan.needsSettlement()) {
+                msg.append("Its balance today moves to the account you pick next, as ordinary transfers dated today:");
+                String[] names = {"Monthly", "Savings", "Invest reserve"};
+                for (int i = 0; i < 3; i++) {
+                    if (plan.funds[i] != 0) msg.append("\n• ").append(names[i]).append(": ").append(Money.format(plan.funds[i]));
+                }
+                for (java.util.Map.Entry<Long, Long> e : plan.heldByPerson.entrySet()) {
+                    msg.append("\n• ").append(plan.personNames.get(e.getKey())).append("'s money: ").append(Money.format(e.getValue()));
+                }
+            } else {
+                msg.append("Its balance is zero.");
+            }
+            if (!plan.rules.isEmpty()) {
+                msg.append("\n\nThese schedules use it and will end today:");
+                for (com.kshitij.accounttracker.data.entity.RecurringRule r : plan.rules) msg.append("\n• ").append(r.name);
+            }
+            msg.append("\n\nIts history stays (and stays searchable). You can reopen it later.");
+            boolean needsDest = plan.needsSettlement();
+            Ui.confirm(this, "Close " + account.name + "?", msg.toString(), needsDest ? "Choose account" : "Close", () -> {
+                if (!needsDest) {
+                    doClose(null);
+                    return;
+                }
+                Pickers.account(this, s, "Move the balance to", account.id, a -> doClose(a.id));
+            });
+        }, e -> Ui.info(this, "Couldn't check the account", String.valueOf(e.getMessage())));
+    }
+
+    private void doClose(Long destId) {
+        save(() -> {
+            Repository.of(getApplicationContext()).closeAccount(account.id, destId);
+            return null;
+        }, true, e -> Ui.info(this, "Couldn't close the account", String.valueOf(e.getMessage())));
     }
 }

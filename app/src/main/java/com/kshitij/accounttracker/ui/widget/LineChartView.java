@@ -66,6 +66,11 @@ public class LineChartView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (values.length == 0) return;
+        if (Money.masked()) {
+            // Privacy mode: the line's shape would reveal the hidden amounts.
+            canvas.drawText("Chart hidden", px(4), getHeight() / 2f, axis);
+            return;
+        }
         long min = Long.MAX_VALUE, max = Long.MIN_VALUE;
         for (long v : values) {
             min = Math.min(min, v);

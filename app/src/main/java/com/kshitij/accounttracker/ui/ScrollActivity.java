@@ -54,6 +54,14 @@ public abstract class ScrollActivity extends BaseActivity {
 
     /** Runs a write in the background, then closes the screen (editors) or reloads. */
     protected void save(Bg.Work<?> work, boolean finishAfter) {
+        save(work, finishAfter, null);
+    }
+
+    /**
+     * Like {@link #save(Bg.Work, boolean)}; {@code onFail} handles a rejected write (e.g. to show
+     * a validation message on the right field). Without it, the reason is shown in a dialog.
+     */
+    protected void save(Bg.Work<?> work, boolean finishAfter, Bg.Done<Exception> onFail) {
         if (saving) return;
         saving = true;
         Bg.run(this, () -> {
@@ -65,7 +73,8 @@ public abstract class ScrollActivity extends BaseActivity {
             else reload();
         }, e -> {
             saving = false;
-            Ui.toast(this, "Couldn't save: " + e.getMessage());
+            if (onFail != null) onFail.done(e);
+            else Ui.info(this, "Couldn't save", String.valueOf(e.getMessage()));
         });
     }
 }

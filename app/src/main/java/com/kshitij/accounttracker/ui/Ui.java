@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
+import com.kshitij.accounttracker.domain.AppClock;
 import com.kshitij.accounttracker.R;
 import com.kshitij.accounttracker.domain.Money;
 
@@ -58,7 +59,7 @@ public final class Ui {
 
     public static String shortDate(LocalDate d) {
         if (d == null) return "—";
-        return d.getYear() == LocalDate.now().getYear() ? d.format(SHORT) : d.format(SHORT_Y);
+        return d.getYear() == AppClock.today().getYear() ? d.format(SHORT) : d.format(SHORT_Y);
     }
 
     public static String dayLabel(LocalDate d, LocalDate today) {
@@ -107,7 +108,7 @@ public final class Ui {
     }
 
     public static void pickDate(Context c, LocalDate initial, Consumer<LocalDate> onPick) {
-        LocalDate d = initial == null ? LocalDate.now() : initial;
+        LocalDate d = initial == null ? AppClock.today() : initial;
         DatePickerDialog dlg = new DatePickerDialog(c, (view, y, m, day) -> onPick.accept(LocalDate.of(y, m + 1, day)),
                 d.getYear(), d.getMonthValue() - 1, d.getDayOfMonth());
         SecureDialogBuilder.secure(dlg);
@@ -189,7 +190,9 @@ public final class Ui {
         return color(c, R.color.text_primary);
     }
 
+    /** A percentage; hidden in privacy mode, since ratios reveal hidden amounts too. */
     public static String pct(double v) {
+        if (Money.masked()) return "•••";
         return String.format(Locale.ENGLISH, Math.abs(v) >= 10 ? "%.0f%%" : "%.1f%%", v);
     }
 }

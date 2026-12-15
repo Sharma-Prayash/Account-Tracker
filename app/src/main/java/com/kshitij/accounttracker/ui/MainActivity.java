@@ -22,8 +22,10 @@ public class MainActivity extends BaseActivity {
     private static final int MENU_CATEGORIES = 3;
     private static final int MENU_SETTINGS = 4;
     private static final int MENU_PEOPLE = 5;
+    private static final int MENU_MASK = 6;
 
     private boolean prompting;
+    private MenuItem maskItem;
 
     private BottomNavigationView nav;
     private FloatingActionButton fab;
@@ -43,6 +45,8 @@ public class MainActivity extends BaseActivity {
         m.add(0, MENU_SCHEDULED, 1, "Scheduled payments");
         m.add(0, MENU_ACCOUNTS, 2, "Accounts");
         m.add(0, MENU_CATEGORIES, 3, "Categories");
+        maskItem = m.add(0, MENU_MASK, 4, com.kshitij.accounttracker.data.Settings.of(this).maskAmounts()
+                ? "Show amounts" : "Hide amounts");
         toolbar.setOnMenuItemClickListener(this::onMenu);
 
         nav = findViewById(R.id.bottomNav);
@@ -86,6 +90,9 @@ public class MainActivity extends BaseActivity {
             case MENU_CATEGORIES:
                 startActivity(new Intent(this, CategoriesActivity.class));
                 return true;
+            case MENU_MASK:
+                toggleMask();
+                return true;
             default:
                 return false;
         }
@@ -98,21 +105,27 @@ public class MainActivity extends BaseActivity {
         askAboutDuePayments();
     }
 
-    /** On the due date, ask whether each "ask me first" subscription/salary actually happened. */
+    /**
+     * On unlock, ask whether each "ask me first" subscription/salary instalment that fell due
+     * actually happened: every missed due date, each exactly once.
+     */
     private void askAboutDuePayments() {
         if (prompting) return;
         prompting = true;
-        Bg.run(this, () -> com.kshitij.accounttracker.data.Snapshot.load(getApplicationContext()).rulesNeedingAnswer(), due -> {
-            if (due.isEmpty()) {
-                prompting = false;
-                return;
-            }
-            ScheduleActions.promptAll(this, due, () -> {
-                prompting = false;
-                TabFragment cur = current();
-                if (cur != null) cur.refresh();
-            });
-        }, e -> prompting = false);
+        ScheduleActions.promptAll(this, () -> {
+            prompting = false;
+            TabFragment cur = current();
+            if (cur != null) cur.refresh();
+        });
+    }
+
+    private void toggleMask() {
+        com.kshitij.accounttracker.data.Settings st = com.kshitij.accounttracker.data.Settings.of(this);
+        st.setMaskAmounts(!st.maskAmounts());
+        com.kshitij.accounttracker.domain.Money.setMasked(st.maskAmounts());
+        maskItem.setTitle(st.maskAmounts() ? "Show amounts" : "Hide amounts");
+        TabFragment cur = current();
+        if (cur != null) cur.refresh();
     }
 
     public void selectTab(int id) {

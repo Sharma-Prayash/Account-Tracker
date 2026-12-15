@@ -73,6 +73,10 @@ public final class CycleCard {
         if (st.adjustments != 0) from.append(" + adjustments ").append(Money.signed(st.adjustments));
         Cards.note(legend, from.toString());
 
+        if (st.plannedCount > 0) {
+            Cards.note(legend, st.plannedCount + " planned " + (st.plannedCount == 1 ? "entry" : "entries")
+                    + " later in this cycle (" + Money.signed(st.plannedMonthly) + " on Monthly) aren't counted until their date.");
+        }
         if (current && st.salary == 0 && st.income == 0) {
             Cards.note(legend, "No salary recorded in this cycle yet. Tap + → Income → Salary when it arrives.");
         }
@@ -90,7 +94,7 @@ public final class CycleCard {
 
     private static String line(long v, long available) {
         String amt = Money.format(v);
-        if (available <= 0) return amt;
+        if (available <= 0 || Money.masked()) return amt;
         return amt + "  ·  " + Ui.pct(100.0 * v / available);
     }
 }

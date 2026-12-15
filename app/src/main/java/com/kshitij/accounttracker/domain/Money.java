@@ -10,6 +10,9 @@ public final class Money {
     public static final long MAX_INPUT = 1_000_000_000L * 100L;
 
     private static volatile String symbol = "₹";
+    /** Privacy mode: every displayed amount is replaced by {@link #HIDDEN}. Exports are never masked. */
+    private static volatile boolean masked;
+    public static final String HIDDEN = "•••••";
 
     private Money() {}
 
@@ -21,13 +24,28 @@ public final class Money {
         return symbol;
     }
 
-    /** "₹1,23,456.78", or "-₹500.00" for negatives. */
+    public static void setMasked(boolean m) {
+        masked = m;
+    }
+
+    public static boolean masked() {
+        return masked;
+    }
+
+    /** "₹1,23,456.78", or "-₹500.00" for negatives. Masked in privacy mode. */
     public static String format(long paise) {
+        if (masked) return symbol + HIDDEN;
+        return formatRaw(paise);
+    }
+
+    /** Like {@link #format} but never masked (validation messages the user asked for, exports). */
+    public static String formatRaw(long paise) {
         return (paise < 0 ? "-" : "") + symbol + plain(Math.abs(paise));
     }
 
-    /** "+₹500.00" / "-₹500.00": used for transaction rows and changes. */
+    /** "+₹500.00" / "-₹500.00": used for transaction rows and changes. Masked in privacy mode. */
     public static String signed(long paise) {
+        if (masked) return symbol + HIDDEN;
         return (paise < 0 ? "-" : "+") + symbol + plain(Math.abs(paise));
     }
 
@@ -41,6 +59,7 @@ public final class Money {
 
     /** Compact form for chart axes and tight spaces: ₹950, ₹12.5K, ₹3.4L, ₹1.2Cr. */
     public static String compact(long paise) {
+        if (masked) return symbol + HIDDEN;
         String sign = paise < 0 ? "-" : "";
         double v = Math.abs(paise) / 100.0;
         String body;

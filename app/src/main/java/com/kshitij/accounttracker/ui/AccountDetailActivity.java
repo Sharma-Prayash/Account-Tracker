@@ -35,9 +35,15 @@ public class AccountDetailActivity extends ScrollActivity {
         }
         setupToolbar(a.name, true);
         long total = s.ledger.accountTotal(a.id);
-        Cards.Card head = Cards.add(content, a.type.label, a.archived ? "Archived" : null, null);
+        String state = a.isClosed() ? "Closed on " + Ui.shortDate(a.closedOn) : a.archived ? "Archived" : "Today";
+        Cards.Card head = Cards.add(content, a.type.label, state, null);
         Cards.big(head.body, Money.format(total), total < 0 ? Ui.color(this, R.color.expense) : 0);
         if (a.type == AccountType.CARD && total < 0) Cards.note(head.body, "You owe " + Money.format(-total) + " on this card.");
+        int planned = s.plannedCountFor(a.id);
+        if (planned > 0) {
+            Cards.note(head.body, planned + " planned " + (planned == 1 ? "entry" : "entries") + " after today. Balance once "
+                    + (planned == 1 ? "it happens" : "they happen") + ": " + Money.format(s.projected.accountTotal(a.id)));
+        }
 
         long m = s.ledger.balance(a.id, Fund.MONTHLY), sv = s.ledger.balance(a.id, Fund.SAVINGS), iv = s.ledger.balance(a.id, Fund.INVEST);
         long hv = s.ledger.balance(a.id, Fund.HELD);
@@ -60,7 +66,17 @@ public class AccountDetailActivity extends ScrollActivity {
             head.body.addView(Ui.divider(this));
             Cards.legend(head.body, 0, "Your own money here", Money.format(s.ledger.accountOwn(a.id)), 0);
         }
-        Cards.note(head.body, "Tap a fund to correct its balance (e.g. to match your bank app).");
+        if (a.isClosed()) {
+            Cards.note(head.body, "This account is closed: it takes no new entries. Reopen it from Edit account.");
+            head.body.addView(action("Edit account", () -> {
+                Intent i = new Intent(this, EditAccountActivity.class);
+                i.putExtra(EditAccountActivity.EXTRA_ID, a.id);
+                startActivity(i);
+            }));
+            history(s, a);
+            return;
+        }
+        Cards.note(head.body, "Tap a fund to correct today's balance (e.g. to match your bank app). Planned entries don't count.");
 
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
@@ -91,7 +107,10 @@ public class AccountDetailActivity extends ScrollActivity {
             startActivity(i);
         });
         head.body.addView(edit);
+        history(s, a);
+    }
 
+    private void history(Snapshot s, Account a) {
         List<Txn> list = s.txnsFor(a.id);
         Cards.Card hist = Cards.add(content, "Recent entries", list.size() + " total", null);
         if (list.isEmpty()) Cards.note(hist.body, "No entries yet.");

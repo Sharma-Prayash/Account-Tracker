@@ -41,6 +41,16 @@ public final class BackupCrypto {
 
     public static byte[] encrypt(String json, char[] password) throws GeneralSecurityException, IOException {
         byte[] salt = random(SALT);
+        return encryptWithKey(json, derive(password, salt), salt);
+    }
+
+    /**
+     * Same file format, with a key derived earlier ({@link #deriveKey}) from the password and this
+     * salt. Used by automatic backups so the password itself is never stored: the file still
+     * restores with the password alone.
+     */
+    public static byte[] encryptWithKey(String json, SecretKeySpec key, byte[] salt) throws GeneralSecurityException, IOException {
+        if (salt.length != SALT) throw new GeneralSecurityException("Bad salt");
         byte[] iv = random(IV);
         byte[] header = new byte[HEADER];
         System.arraycopy(MAGIC, 0, header, 0, MAGIC.length);
@@ -53,7 +63,7 @@ public final class BackupCrypto {
             gz.write(json.getBytes(StandardCharsets.UTF_8));
         }
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.ENCRYPT_MODE, derive(password, salt), new GCMParameterSpec(128, iv));
+        c.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, iv));
         c.updateAAD(header);
         byte[] ct = c.doFinal(zipped.toByteArray());
         byte[] out = new byte[HEADER + ct.length];
@@ -64,16 +74,18 @@ public final class BackupCrypto {
 
     /** @throws GeneralSecurityException on a wrong password or a modified/corrupt file */
     public static String decrypt(byte[] file, char[] password) throws GeneralSecurityException, IOException {
-        if (file.length <= HEADER + 16) throw new GeneralSecurityException("Not an Account Tracker backup");
-        for (int i = 0; i < MAGIC.length; i++) {
-            if (file[i] != MAGIC[i]) throw new GeneralSecurityException("Not an Account Tracker backup");
-        }
-        if (file[MAGIC.length] != VERSION) throw new GeneralSecurityException("Unsupported backup version");
-        byte[] header = Arrays.copyOfRange(file, 0, HEADER);
+        checkHeader(file);
         byte[] salt = Arrays.copyOfRange(file, MAGIC.length + 1, MAGIC.length + 1 + SALT);
+        return decryptWithKey(file, derive(password, salt));
+    }
+
+    /** Decrypts with a key derived from the password and the file's salt. */
+    public static String decryptWithKey(byte[] file, SecretKeySpec key) throws GeneralSecurityException, IOException {
+        checkHeader(file);
+        byte[] header = Arrays.copyOfRange(file, 0, HEADER);
         byte[] iv = Arrays.copyOfRange(file, MAGIC.length + 1 + SALT, HEADER);
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(Cipher.DECRYPT_MODE, derive(password, salt), new GCMParameterSpec(128, iv));
+        c.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, iv));
         c.updateAAD(header);
         byte[] zipped = c.doFinal(file, HEADER, file.length - HEADER);
 
@@ -87,6 +99,23 @@ public final class BackupCrypto {
             }
         }
         return new String(plain.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void checkHeader(byte[] file) throws GeneralSecurityException {
+        if (file == null || file.length <= HEADER + 16) throw new GeneralSecurityException("Not an Account Tracker backup");
+        for (int i = 0; i < MAGIC.length; i++) {
+            if (file[i] != MAGIC[i]) throw new GeneralSecurityException("Not an Account Tracker backup");
+        }
+        if (file[MAGIC.length] != VERSION) throw new GeneralSecurityException("Unsupported backup version");
+    }
+
+    public static byte[] newSalt() {
+        return random(SALT);
+    }
+
+    /** The file key for a password and salt (PBKDF2, same parameters as every backup). */
+    public static SecretKeySpec deriveKey(char[] password, byte[] salt) throws GeneralSecurityException {
+        return derive(password, salt);
     }
 
     private static SecretKeySpec derive(char[] password, byte[] salt) throws GeneralSecurityException {

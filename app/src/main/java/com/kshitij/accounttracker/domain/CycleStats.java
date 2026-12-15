@@ -51,6 +51,14 @@ public final class CycleStats {
     /** Lent from Savings or the Invest reserve. */
     public long lentFromOtherFunds;
 
+    /**
+     * Net effect on Monthly of entries inside this cycle dated after the as-of day (planned
+     * entries). They are NOT part of {@link #left()}: that is today's real Monthly balance.
+     */
+    public long plannedMonthly;
+    /** Number of planned entries inside this cycle. */
+    public int plannedCount;
+
     private CycleStats(Cycle cycle) {
         this.cycle = cycle;
     }
@@ -72,8 +80,24 @@ public final class CycleStats {
     }
 
     public static CycleStats compute(Iterable<Txn> txns, Cycle cycle, Set<Long> salaryCategoryIds) {
+        return compute(txns, cycle, salaryCategoryIds, null);
+    }
+
+    /**
+     * @param asOf only entries dated on or before this day count (completed entries); later ones
+     *             are reported as planned. {@code null} counts everything.
+     *             {@code left()} then equals the total Monthly balance at min(asOf, cycle end).
+     */
+    public static CycleStats compute(Iterable<Txn> txns, Cycle cycle, Set<Long> salaryCategoryIds, LocalDate asOf) {
         CycleStats s = new CycleStats(cycle);
         for (Txn t : txns) {
+            if (asOf != null && t.date.isAfter(asOf)) {
+                if (cycle.contains(t.date)) {
+                    s.plannedMonthly += monthlyEffect(t);
+                    s.plannedCount++;
+                }
+                continue;
+            }
             if (t.date.isBefore(cycle.start)) {
                 s.carriedOver += monthlyEffect(t);
                 continue;

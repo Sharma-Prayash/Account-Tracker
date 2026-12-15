@@ -175,6 +175,8 @@ public final class Cards {
 
     /** Horizontal bar split into coloured parts (used for the fund split). */
     public static void stackBar(LinearLayout parent, long[] values, int[] colors) {
+        // Privacy mode: proportions would reveal the hidden amounts.
+        if (com.kshitij.accounttracker.domain.Money.masked()) return;
         Context c = parent.getContext();
         LinearLayout bar = new LinearLayout(c);
         bar.setOrientation(LinearLayout.HORIZONTAL);

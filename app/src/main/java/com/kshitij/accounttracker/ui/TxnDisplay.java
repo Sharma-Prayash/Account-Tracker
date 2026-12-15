@@ -126,6 +126,10 @@ public final class TxnDisplay {
             }
         }
         if (t.recurringId != null) sub.append(" · scheduled");
+        if (t.has(Txn.FLAG_UNVERIFIED)) sub.append(" · unverified");
+        if ((t.flags & Txn.REVIEW_FLAGS) != 0) sub.append(" · to review");
+        if (t.date.isAfter(s.today)) sub.append(" · planned");
+        if (t.isRollover()) sub.append(" · end-of-cycle move");
         if (t.note != null && !t.note.isEmpty() && t.type != com.kshitij.accounttracker.domain.TxType.ADJUST
                 && (t.recurringId == null)) {
             sub.append(" · ").append(t.note);
